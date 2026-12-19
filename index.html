@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0d1115" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="مهامي">
+<meta name="format-detection" content="telephone=no">
+<title>مهامي</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1 id="h">اليوم</h1>
+    <p id="sub"></p>
+  </div>
+  <button type="button" class="icon" id="gear" aria-label="الإعدادات">
+    <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
+  </button>
+</header>
+
+<main id="view" tabindex="-1"></main>
+
+<button type="button" id="addBtn"><span aria-hidden="true">＋</span> أضف مهمة أو موعد…</button>
+
+<nav class="tabs" aria-label="الأقسام">
+  <button type="button" data-tab="today" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span>اليوم</span><b class="dot" id="dotToday"></b></button>
+  <button type="button" data-tab="next"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg><span>القادم</span></button>
+  <button type="button" data-tab="wait"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5h10M7 20.5h10M8 3.5c0 4 8 5 8 8.5s-8 4.5-8 8.5M16 3.5c0 4-8 5-8 8.5"/></svg><span>بانتظار</span><b class="dot" id="dotWait"></b></button>
+  <button type="button" data-tab="all"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><span>الكل</span></button>
+  <button type="button" data-tab="review"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5V9M10 19.5V4.5M16 19.5v-7M3 19.5h18"/></svg><span>المراجعة</span></button>
+</nav>
+
+<!-- ورقة الإضافة -->
+<div class="sheet" id="addSheet" role="dialog" aria-modal="true" aria-labelledby="addH" hidden>
+  <div class="panel">
+    <div class="bar"><button type="button" class="txt" data-close>إلغاء</button><h2 id="addH">إضافة</h2><button type="button" class="txt strong" id="addSave" disabled>حفظ</button></div>
+    <textarea id="addIn" rows="3" placeholder="اكتبها مثل ما تجي في بالك، مثلاً:&#10;اجتماع مع الفريق الأحد 10 الصبح&#10;أتابع مع سعد التقرير قبل الخميس"></textarea>
+    <p class="hint">كل سطر يصير مهمة لحاله.</p>
+    <div id="addPrev"></div>
+  </div>
+</div>
+
+<!-- ورقة التفاصيل -->
+<div class="sheet" id="edSheet" role="dialog" aria-modal="true" aria-labelledby="edH" hidden>
+  <div class="panel">
+    <div class="bar"><span></span><h2 id="edH">التفاصيل</h2><button type="button" class="txt strong" data-close>تم</button></div>
+    <div id="edBody"></div>
+  </div>
+</div>
+
+<!-- الإعدادات -->
+<div class="sheet" id="setSheet" role="dialog" aria-modal="true" aria-labelledby="setH" hidden>
+  <div class="panel">
+    <div class="bar"><span></span><h2 id="setH">الإعدادات</h2><button type="button" class="txt strong" data-close>تم</button></div>
+    <div id="setBody"></div>
+  </div>
+</div>
+
+<!-- تأكيد -->
+<div class="sheet center" id="cfm" role="alertdialog" aria-modal="true" aria-labelledby="cfmT" hidden>
+  <div class="panel small"><p id="cfmT"></p><div class="row2"><button type="button" class="btn" id="cfmNo">إلغاء</button><button type="button" class="btn danger" id="cfmYes">نعم</button></div></div>
+</div>
+
+<div id="toast" role="status" aria-live="polite"><span id="toastT"></span><button type="button" id="toastA"></button></div>
+
+<script src="parse.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
