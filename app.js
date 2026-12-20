@@ -321,7 +321,7 @@ $('#addSave').addEventListener('click', () => {
   items.forEach((it, i) => {
     const t = { id: uid(), title: it.title, kind: it.kind === 'appt' ? 'appt' : 'task', date: it.date || null, time: it.time || null, dur: 60,
       followUp: it.waitingOn ? (it.followUp || P.addWork(Td, 2)) : null, priority: ['high', 'med', 'low'].includes(it.priority) ? it.priority : 'med',
-      cat: CATS.includes(it.cat) ? it.cat : S.settings.lastCat, waitingOn: it.waitingOn || null, notes: '', steps: [],
+      cat: CATS.includes(it.cat) ? it.cat : S.settings.lastCat, waitingOn: it.waitingOn || null, followUpTime: null, notes: '', steps: [],
       done: false, doneAt: null, createdAt: now + i, updatedAt: now, cal: false, nudges: 0 };
     S.tasks.push(t); added.push(t);
   });
@@ -333,11 +333,11 @@ $('#addSave').addEventListener('click', () => {
 });
 
 /* ---------- التفاصيل ---------- */
+const durs = [[15, 'ربع ساعة'], [30, 'نص ساعة'], [45, '45 دقيقة'], [60, 'ساعة'], [90, 'ساعة ونص'], [120, 'ساعتين'], [180, '3 ساعات']];
 let edId = null;
 function openEd(id) { edId = id; renderEd(); show('#edSheet'); $('#edSheet .panel').scrollTop = 0; }
 function renderEd() {
   const t = get(edId); if (!t) { hide('#edSheet'); return; }
-  const durs = [[15, 'ربع ساعة'], [30, 'نص ساعة'], [45, '45 دقيقة'], [60, 'ساعة'], [90, 'ساعة ونص'], [120, 'ساعتين'], [180, '3 ساعات']];
   const steps = (t.steps || []).map(s => `<li class="${s.done ? 'done' : ''}" data-step="${esc(s.id)}"><button type="button" class="ck" data-act="stepToggle" aria-label="${s.done ? 'رجّعها' : 'تم'}" style="${s.done ? 'background:var(--ink);border-color:var(--ink)' : ''}"></button><span>${esc(s.t)}</span><button type="button" class="x" data-act="stepDel" aria-label="حذف الخطوة">×</button></li>`).join('');
   $('#edBody').innerHTML = `
     <div class="f"><label for="eTi">المهمة</label><textarea class="in" id="eTi" data-k="title" rows="2">${esc(t.title)}</textarea></div>
@@ -357,7 +357,7 @@ function renderEd() {
     ${calBox(t)}
     <div class="row2"><button type="button" class="btn ${t.done ? '' : 'pri'}" data-act="toggle">${t.done ? 'رجّعها مفتوحة' : 'تم ✓'}</button><button type="button" class="btn danger" data-act="del">حذف</button></div>`;
 }
-function calTarget(t) { return t.date ? { date: t.date, time: t.time, fup: false } : (t.waitingOn && t.followUp ? { date: t.followUp, time: null, fup: true } : null); }
+function calTarget(t) { return t.date ? { date: t.date, time: t.time, fup: false } : (t.waitingOn && t.followUp ? { date: t.followUp, time: t.followUpTime || null, fup: true } : null); }
 function calBox(t) {
   const c = calTarget(t);
   if (c && framed) return `<div class="box"><h4>التقويم</h4><p style="margin:0">زر «أضف للتقويم» يشتغل بعد ما تثبّت التطبيق على جوالك. هذي معاينة بس.</p></div>`;
@@ -365,8 +365,12 @@ function calBox(t) {
   const opts = c.time ? [['0', 'وقت الموعد'], ['15', 'قبل 15 دقيقة'], ['60', 'قبل ساعة'], ['1440', 'قبل يوم']]
     : [['day', `يومها الساعة ${t12(S.settings.remTime)}`], ['before', `قبلها بيوم الساعة ${t12(S.settings.remTime)}`]];
   const def = c.time ? (t.kind === 'appt' ? '15' : '0') : 'day';
+  const tk = c.fup ? 'followUpTime' : 'time';
   return `<div class="box"><h4>${c.fup ? 'تذكير المتابعة في التقويم' : 'التقويم'}</h4>
     <p>${t.cal ? 'أضفتها للتقويم قبل. إذا غيّرت الموعد، أضفها مرة ثانية واحذف القديمة من التقويم.' : (c.fup ? `ينضاف تذكير يوم ${esc(rel(c.date))} تتابع فيه مع ${esc(t.waitingOn)}.` : 'أضفها لتقويم الآيفون عشان ينبهك في وقتها.')}</p>
+    <div class="f">${seg('calMode', [['allday', 'كامل اليوم'], ['timed', 'بوقت']], c.time ? 'timed' : 'allday')}</div>
+    ${c.time ? (() => { const tf = `<div class="f"><label for="calT">الوقت</label><input type="time" class="in" id="calT" data-k="${tk}" value="${c.time}"></div>`;
+      return c.fup ? tf : `<div class="two">${tf}<div class="f"><label for="calDur">المدة</label><select class="in" id="calDur" data-k="dur">${durs.map(([v, l]) => `<option value="${v}"${(t.dur || 60) === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div></div>`; })() : ''}
     <div class="f"><label for="calAl">التنبيه</label><select class="in" id="calAl">${opts.map(([v, l]) => `<option value="${v}"${v === def ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
     <button type="button" class="btn pri full" data-act="cal">أضف للتقويم</button>
     <button type="button" class="link" data-act="calShare">ما طلعت لك نافذة التقويم؟ جرّب من هنا</button></div>`;
@@ -375,6 +379,13 @@ const upd = (t, o) => { Object.assign(t, o, { updatedAt: Date.now() }); save(); 
 $('#edBody').addEventListener('click', e => {
   const t = get(edId); if (!t) return;
   const sb = e.target.closest('.seg button');
+  if (sb && sb.parentElement.dataset.k === 'calMode') {
+    const c = calTarget(t); if (!c) return;
+    const f = c.fup ? 'followUpTime' : 'time';
+    if (sb.dataset.v === 'timed' && !t[f]) upd(t, { [f]: S.settings.remTime, cal: false });
+    else if (sb.dataset.v === 'allday' && t[f]) upd(t, { [f]: null, cal: false });
+    render(); return;
+  }
   if (sb) { const k = sb.parentElement.dataset.k; upd(t, { [k]: sb.dataset.v }); if (k === 'cat') { setSetting('lastCat', sb.dataset.v); } render(); return; }
   const b = e.target.closest('[data-act]'); if (!b) return;
   const act = b.dataset.act;
@@ -396,10 +407,11 @@ $('#edBody').addEventListener('change', e => {
   const t = get(edId), k = e.target.dataset.k; if (!t || !k) return;
   let v = e.target.value; if (typeof v === 'string') v = v.trim();
   if (k === 'title') { if (!v) { e.target.value = t.title; return; } upd(t, { title: v }); render(); return; }
-  if (k === 'dur') { upd(t, { dur: +v || 60 }); return; }
+  if (k === 'dur') { upd(t, { dur: +v || 60 }); render(); return; }
   if (k === 'notes') { upd(t, { notes: v }); return; }
-  if (k === 'waitingOn') { upd(t, { waitingOn: v || null, followUp: v ? (t.followUp || P.addWork(T(), 2)) : null }); render(); return; }
-  if (k === 'date' || k === 'time' || k === 'followUp') { upd(t, { [k]: v || null, cal: false }); render(); }
+  if (k === 'waitingOn') { upd(t, v ? { waitingOn: v, followUp: t.followUp || P.addWork(T(), 2) } : { waitingOn: null, followUp: null, followUpTime: null }); render(); return; }
+  if (k === 'followUp' && !v) { upd(t, { followUp: null, followUpTime: null, cal: false }); render(); return; }
+  if (k === 'date' || k === 'time' || k === 'followUp' || k === 'followUpTime') { upd(t, { [k]: v || null, cal: false }); render(); }
 });
 
 /* ---------- التقويم ---------- */
@@ -441,7 +453,7 @@ function addToCal(t, alert, viaShare) {
   if (c.time) trigger = alert === '0' ? 'PT0S' : '-PT' + (+alert || 15) + 'M';
   else { const r = remParts(); trigger = alert === 'before' ? '-PT' + (1440 - r.min) + 'M' : 'PT' + r.h + 'H' + r.m + 'M'; }
   const desc = [t.waitingOn ? 'بانتظار: ' + t.waitingOn : '', t.notes || '', (t.steps || []).filter(s => !s.done).map(s => '• ' + s.t).join('\n'), 'من تطبيق مهامي'].filter(Boolean).join('\n');
-  const ics = buildICS({ uid: t.id + (c.fup ? '-fup' : '') + '@mahami', title: (c.fup ? 'متابعة مع ' + t.waitingOn + ': ' : '') + t.title, desc, date: c.date, time: c.time, dur: t.dur || 60, trigger });
+  const ics = buildICS({ uid: t.id + (c.fup ? '-fup' : '') + '@mahami', title: (c.fup ? 'متابعة مع ' + t.waitingOn + ': ' : '') + t.title, desc, date: c.date, time: c.time, dur: c.fup ? 15 : (t.dur || 60), trigger });
   upd(t, { cal: true }); renderEd(); render();
   if (viaShare) shareICS(ics, 'mahami-' + t.id); else openICS(ics, 'mahami-' + t.id);
   toast('اضغط «إضافة» في نافذة التقويم');
