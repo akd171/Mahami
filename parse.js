@@ -66,6 +66,39 @@
   const TITLES = ['ابو', 'ام', 'بن', 'بنت', 'د', 'م', 'المهندس', 'مهندس', 'م.', 'د.', 'الدكتور', 'الاستاذ', 'استاذ', 'الاخ', 'الاخت', 'شركه', 'فريق', 'اداره', 'قسم', 'مكتب', 'الشيخ', 'الامير'];
   const STOP = ['في', 'على', 'عن', 'بخصوص', 'خصوص', 'حول', 'قبل', 'بعد', 'يوم', 'الساعه', 'ساعه', 'و', 'عشان', 'لاجل', 'من', 'الى', 'الين', 'لين', 'حتى', 'اذا', 'لو', 'ان', 'انه', 'بشان', 'فيما', 'بالنسبه', 'وش', 'ليش', 'متى', 'ب', 'ل', 'مع', 'او', 'ثم', 'اللي', 'الي'];
 
+  // ---------- الوقت (مشترك بين المحلل و parseTime) ----------
+  const AM = 'الصبح|الصباح|صباحا|صباح|ص|الفجر|فجرا|بدري';
+  const NOON = 'الظهر|ظهرا|الظهريه|ظهر';
+  const PM = 'العصر|عصرا|عصر|المغرب|مغرب|العشاء|عشاء|الليل|بالليل|بليل|ليلا|مساء|مساءا|م|المسا|بالمسا';
+  // s نص مطبّع. bare: يقبل رقم لحاله (مثل «9») بدون «الساعة» أو فترة
+  function timeOf(s, bare) {
+    const mm = /^(?:(?:الساعه|ساعه|بالساعه|على الساعه|عالساعه)\s*)?(\d{1,2})(?::(\d{2}))?(?:\s*(ونص|ونصف|وربع|وثلث|الا ربع|الا ثلث))?(?:\s*((?:ال)?\S+))?$/.exec(s);
+    if (!mm) return null;
+    const hasPre = /^(?:الساعه|ساعه|بالساعه|على الساعه|عالساعه)/.test(s);
+    let h = +mm[1], mi = mm[2] ? +mm[2] : 0; const frac = mm[3], per = mm[4] || '';
+    if (!bare && !hasPre && !mm[2] && !frac && !per) return null;
+    if (h > 23 || mi > 59) return null;
+    if (frac === 'ونص' || frac === 'ونصف') mi = 30; else if (frac === 'وربع') mi = 15; else if (frac === 'وثلث') mi = 20;
+    else if (frac === 'الا ربع') { h -= 1; mi = 45; } else if (frac === 'الا ثلث') { h -= 1; mi = 40; }
+    if (h < 0) h = 23;
+    const p = per.replace(/^ال/, '');
+    if (new RegExp('^(?:' + AM + ')$').test(per) || new RegExp('^(?:' + AM + ')$').test(p)) { if (h === 12) h = 0; }
+    else if (new RegExp('^(?:' + NOON + ')$').test(per) || new RegExp('^(?:' + NOON + ')$').test(p)) { if (h < 11) h += 12; }
+    else if (new RegExp('^(?:' + PM + ')$').test(per) || new RegExp('^(?:' + PM + ')$').test(p)) { if (h < 12) h += 12; }
+    else if (per) return null;
+    else if (h >= 1 && h <= 6) h += 12;
+    return String(h).padStart(2, '0') + ':' + String(mi).padStart(2, '0');
+  }
+  // وقت لحاله، مثل «9 الصبح» أو «3 العصر» أو «10 ونص» ← "HH:MM" أو null
+  function parseTime(str) {
+    const s = normalize(String(str == null ? '' : str)).n.replace(/[،,.؛;!?]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!s) return null;
+    const hm = timeOf(s, true);
+    // «12 بالليل» تعني نص الليل
+    if (hm && /^12:/.test(hm) && /(?:^|\s)(?:ال)?(?:الليل|بالليل|بليل|ليلا)$/.test(s)) return '00' + hm.slice(2);
+    return hm;
+  }
+
   // ---------- المحلل ----------
   function parseLine(src, opts) {
     opts = opts || {};
@@ -143,26 +176,10 @@
 
     // ---------- الوقت ----------
     let time = null;
-    const AM = 'الصبح|الصباح|صباحا|صباح|ص|الفجر|فجرا|بدري';
-    const NOON = 'الظهر|ظهرا|الظهريه|ظهر';
-    const PM = 'العصر|عصرا|عصر|المغرب|مغرب|العشاء|عشاء|الليل|بالليل|بليل|ليلا|مساء|مساءا|م|المسا|بالمسا';
     scan('(?:(?:الساعه|ساعه|بالساعه|على الساعه|عالساعه)\\s*)?(\\d{1,2})(?::(\\d{2}))?(?:\\s*(ونص|ونصف|وربع|وثلث|الا ربع|الا ثلث))?(?:\\s*(?:ال)?(' + AM + '|' + NOON + '|' + PM + '))?', (s) => {
-      const mm = /^(?:(?:الساعه|ساعه|بالساعه|على الساعه|عالساعه)\s*)?(\d{1,2})(?::(\d{2}))?(?:\s*(ونص|ونصف|وربع|وثلث|الا ربع|الا ثلث))?(?:\s*((?:ال)?\S+))?$/.exec(s);
-      if (!mm) return false;
-      const hasPre = /^(?:الساعه|ساعه|بالساعه|على الساعه|عالساعه)/.test(s);
-      let h = +mm[1], mi = mm[2] ? +mm[2] : 0; const frac = mm[3], per = mm[4] || '';
-      if (!hasPre && !mm[2] && !frac && !per) return false;
-      if (h > 23 || mi > 59) return false;
-      if (frac === 'ونص' || frac === 'ونصف') mi = 30; else if (frac === 'وربع') mi = 15; else if (frac === 'وثلث') mi = 20;
-      else if (frac === 'الا ربع') { h -= 1; mi = 45; } else if (frac === 'الا ثلث') { h -= 1; mi = 40; }
-      if (h < 0) h = 23;
-      const p = per.replace(/^ال/, '');
-      if (new RegExp('^(?:' + AM + ')$').test(per) || new RegExp('^(?:' + AM + ')$').test(p)) { if (h === 12) h = 0; }
-      else if (new RegExp('^(?:' + NOON + ')$').test(per) || new RegExp('^(?:' + NOON + ')$').test(p)) { if (h < 11) h += 12; }
-      else if (new RegExp('^(?:' + PM + ')$').test(per) || new RegExp('^(?:' + PM + ')$').test(p)) { if (h < 12) h += 12; }
-      else if (per) return false;
-      else if (h >= 1 && h <= 6) h += 12;
-      time = String(h).padStart(2, '0') + ':' + String(mi).padStart(2, '0');
+      const hm = timeOf(s, false);
+      if (!hm) return false;
+      time = hm;
     });
 
     // ---------- بانتظار مين ----------
@@ -261,6 +278,6 @@
     return String(text || '').split(/\n+/).map(l => l.replace(/^\s*(?:[-•*·▪●]|\d{1,2}[.)\-]|[٠-٩]{1,2}[.)\-])\s*/, '').trim()).filter(Boolean).map(l => parseLine(l, opts));
   }
 
-  const api = { parse, parseLine, isoOf, addDays, addWork, diff, dow, toD, thisThursday, nextDow, isWeekend, endOfMonth, nowHM, normalize };
+  const api = { parse, parseLine, parseTime, isoOf, addDays, addWork, diff, dow, toD, thisThursday, nextDow, isWeekend, endOfMonth, nowHM, normalize };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.MahamiParse = api;
 })(typeof self !== 'undefined' ? self : this);

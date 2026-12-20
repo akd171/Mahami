@@ -17,7 +17,8 @@ const S = load() || { v: 1, tasks: [] };
 if (!Array.isArray(S.tasks)) S.tasks = [];
 if (!S.deleted || typeof S.deleted !== 'object') S.deleted = {};
 S.settingsAt = Number(S.settingsAt) || 0;
-S.settings = Object.assign({ remTime: '07:30', reviewTime: '13:00', lastCat: 'عمل', lastBackup: null, installHidden: false, workWords: '' }, S.settings || {});
+S.settings = Object.assign({ remTime: '07:30', reviewTime: '13:00', lastCat: 'عمل', lastBackup: null, installHidden: false, workWords: '',
+  dayStart: '09:00', dayEnd: '00:00', workStart: '10:00', workEnd: '18:00', workDays: [0, 1, 2, 3, 4], prayerMin: 20, breakMin: 10, city: null, planToCal: true }, S.settings || {});
 function saveLocal() {
   try { localStorage.setItem(KEY, JSON.stringify(S)); }
   catch (e) { toast('ما قدرت أحفظ على الجهاز. تأكد إن «التصفح الخاص» مقفل.'); }
@@ -86,7 +87,7 @@ function vToday() {
   const soon = L.filter(t => t.date && P.diff(t.date, Td) >= 1 && P.diff(t.date, Td) <= 2).sort(sortT);
   const hiNo = L.filter(t => !t.date && !t.waitingOn && t.priority === 'high').sort(sortT);
   const n = late.length + appts.length + due.length + fups.length;
-  let h = `<div class="att${n ? '' : ' calm'}"><b>${n}</b><span>${n ? 'تحتاج انتباهك اليوم' + (late.length ? `<br>منها ${late.length} متأخرة` : '') : 'ما فيه شي مطلوب<br>منك اليوم'}</span></div>`;
+  let h = `<button type="button" class="btn full planBtn" data-act="plan">خطّط يومي</button><div class="att${n ? '' : ' calm'}"><b>${n}</b><span>${n ? 'تحتاج انتباهك اليوم' + (late.length ? `<br>منها ${late.length} متأخرة` : '') : 'ما فيه شي مطلوب<br>منك اليوم'}</span></div>`;
   if (isIOS && !standalone && !framed && !S.settings.installHidden) h += `<div class="banner"><span>ثبّته على جوالك: زر المشاركة ثم «إضافة إلى الشاشة الرئيسية».</span><button type="button" data-act="hideInstall">تم</button></div>`;
   const lb = S.settings.lastBackup;
   if (!framed && S.tasks.length >= 5 && (!lb || Date.now() - lb > 30 * 864e5)) h += `<div class="banner"><span>${lb ? 'مر شهر على آخر نسخة احتياطية.' : 'ما سويت نسخة احتياطية للحين.'}</span><button type="button" data-act="backup">صدّر نسخة</button></div>`;
@@ -167,15 +168,15 @@ function vReview() {
   return h;
 }
 
-const VIEWS = { today: vToday, next: vNext, wait: vWait, all: vAll, review: vReview };
-const TITLES = { today: 'اليوم', next: 'القادم', wait: 'بانتظار', all: 'الكل', review: 'المراجعة' };
+const VIEWS = { today: vToday, next: vNext, wait: vWait, all: vAll, review: vReview, plan: vPlan };
+const TITLES = { today: 'اليوم', next: 'القادم', wait: 'بانتظار', all: 'الكل', review: 'المراجعة', plan: 'خطة اليوم' };
 let tab = location.hash.slice(1); if (!VIEWS[tab]) tab = 'today';
 
 function render() {
   const Td = T();
   $('#h').textContent = TITLES[tab];
   $('#sub').textContent = tab === 'today' ? `${longDay(Td)} · ${hijri(Td, { year: 'numeric' })}` :
-    tab === 'next' ? 'من بكرة وطالع' : tab === 'wait' ? 'اللي تنتظر منهم رد أو شي' : tab === 'all' ? 'بحث وفلترة' : 'مراجعة الأسبوع';
+    tab === 'next' ? 'من بكرة وطالع' : tab === 'wait' ? 'اللي تنتظر منهم رد أو شي' : tab === 'all' ? 'بحث وفلترة' : tab === 'plan' ? `${longDay(plan().date)} · ${hijri(plan().date, { year: 'numeric' })}` : 'مراجعة الأسبوع';
   $('#view').innerHTML = VIEWS[tab]();
   document.querySelectorAll('.tabs button').forEach(b => { if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   const L = S.tasks.filter(t => !t.done);
@@ -246,6 +247,7 @@ $('#view').addEventListener('click', e => {
   if (act === 'hideInstall') { S.settings.installHidden = true; save(); return render(); }
   if (act === 'backup') return exportBackup();
   if (act === 'calReview') return calReview();
+  planAct(act, b, t);
 });
 $('#view').addEventListener('input', e => { if (e.target.id === 'q') { fQ = e.target.value; $('#allList').innerHTML = allList(); } });
 $('#view').addEventListener('click', e => {
@@ -321,7 +323,7 @@ $('#addSave').addEventListener('click', () => {
   items.forEach((it, i) => {
     const t = { id: uid(), title: it.title, kind: it.kind === 'appt' ? 'appt' : 'task', date: it.date || null, time: it.time || null, dur: 60,
       followUp: it.waitingOn ? (it.followUp || P.addWork(Td, 2)) : null, priority: ['high', 'med', 'low'].includes(it.priority) ? it.priority : 'med',
-      cat: CATS.includes(it.cat) ? it.cat : S.settings.lastCat, waitingOn: it.waitingOn || null, followUpTime: null, notes: '', steps: [],
+      cat: CATS.includes(it.cat) ? it.cat : S.settings.lastCat, waitingOn: it.waitingOn || null, followUpTime: null, load: null, est: null, notes: '', steps: [],
       done: false, doneAt: null, createdAt: now + i, updatedAt: now, cal: false, nudges: 0 };
     S.tasks.push(t); added.push(t);
   });
@@ -347,6 +349,7 @@ function renderEd() {
     ${t.date ? `<p class="small" style="margin:-8px 0 12px">${esc(longDay(t.date))} · ${esc(hijri(t.date, { year: 'numeric' }))}</p>` : ''}
     ${t.time ? `<div class="f"><label for="eDur">المدة</label><select class="in" id="eDur" data-k="dur">${durs.map(([v, l]) => `<option value="${v}"${(t.dur || 60) === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>` : ''}
     <div class="f"><span class="lb">الأهمية</span>${seg('priority', [['high', 'عالية'], ['med', 'عادية'], ['low', 'منخفضة']], t.priority)}</div>
+    <div class="f"><span class="lb">نوعها</span>${seg('load', LOADS, loadOf(t))}</div>
     <div class="f"><span class="lb">المجال</span>${seg('cat', CATS.map(c => [c, c]), t.cat)}</div>
     <div class="f"><label for="eW">بانتظار مين؟</label><input class="in" id="eW" data-k="waitingOn" value="${esc(t.waitingOn || '')}" placeholder="اتركه فاضي إذا ما تنتظر أحد"></div>
     ${t.waitingOn ? `<div class="f"><label for="eF">أتابعها يوم</label><input type="date" class="in" id="eF" data-k="followUp" value="${t.followUp || ''}"></div>
@@ -422,14 +425,21 @@ function fold(line) {
   return out + cur;
 }
 const stamp = d => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
-function buildICS(ev) {
-  const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Mahami//AR', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'BEGIN:VEVENT', 'UID:' + ev.uid, 'DTSTAMP:' + stamp(new Date())];
+function vevent(ev) {
+  const L = ['BEGIN:VEVENT', 'UID:' + ev.uid, 'DTSTAMP:' + stamp(new Date())];
   if (ev.time) { const s = new Date(ev.date + 'T' + ev.time + ':00+03:00'); L.push('DTSTART:' + stamp(s), 'DTEND:' + stamp(new Date(s.getTime() + (ev.dur || 60) * 60000))); }
   else L.push('DTSTART;VALUE=DATE:' + ev.date.replace(/-/g, ''), 'DTEND;VALUE=DATE:' + P.addDays(ev.date, 1).replace(/-/g, ''));
   if (ev.rrule) L.push('RRULE:' + ev.rrule);
   L.push('SUMMARY:' + icsEsc(ev.title));
   if (ev.desc) L.push('DESCRIPTION:' + icsEsc(ev.desc));
-  L.push('BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + icsEsc(ev.title), 'TRIGGER:' + ev.trigger, 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR');
+  L.push('BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + icsEsc(ev.title), 'TRIGGER:' + ev.trigger, 'END:VALARM', 'END:VEVENT');
+  return L;
+}
+function buildICS(ev) { return buildICSAll([ev]); }
+function buildICSAll(evs) {
+  const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Mahami//AR', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH'];
+  evs.forEach(ev => L.push(...vevent(ev)));
+  L.push('END:VCALENDAR');
   return L.map(fold).join('\r\n') + '\r\n';
 }
 function b64u(str) { const by = new TextEncoder().encode(str); let s = ''; for (let i = 0; i < by.length; i++) s += String.fromCharCode(by[i]); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
@@ -446,14 +456,17 @@ async function shareICS(ics, name) {
   const a = document.createElement('a'); a.href = 'data:text/calendar;charset=utf-8,' + encodeURIComponent(ics); a.target = '_blank'; a.rel = 'noopener';
   document.body.appendChild(a); a.click(); a.remove();
 }
+function calEvent(t, c, trigger) {
+  const desc = [t.waitingOn ? 'بانتظار: ' + t.waitingOn : '', t.notes || '', (t.steps || []).filter(s => !s.done).map(s => '• ' + s.t).join('\n'), 'من تطبيق مهامي'].filter(Boolean).join('\n');
+  return { uid: t.id + (c.fup ? '-fup' : '') + '@mahami', title: (c.fup ? 'متابعة مع ' + t.waitingOn + ': ' : '') + t.title, desc, date: c.date, time: c.time, dur: c.fup ? 15 : (t.dur || 60), trigger };
+}
 function remParts() { const [h, m] = S.settings.remTime.split(':').map(Number); return { h, m, min: h * 60 + m }; }
 function addToCal(t, alert, viaShare) {
   const c = calTarget(t); if (!c) return;
   let trigger;
   if (c.time) trigger = alert === '0' ? 'PT0S' : '-PT' + (+alert || 15) + 'M';
   else { const r = remParts(); trigger = alert === 'before' ? '-PT' + (1440 - r.min) + 'M' : 'PT' + r.h + 'H' + r.m + 'M'; }
-  const desc = [t.waitingOn ? 'بانتظار: ' + t.waitingOn : '', t.notes || '', (t.steps || []).filter(s => !s.done).map(s => '• ' + s.t).join('\n'), 'من تطبيق مهامي'].filter(Boolean).join('\n');
-  const ics = buildICS({ uid: t.id + (c.fup ? '-fup' : '') + '@mahami', title: (c.fup ? 'متابعة مع ' + t.waitingOn + ': ' : '') + t.title, desc, date: c.date, time: c.time, dur: c.fup ? 15 : (t.dur || 60), trigger });
+  const ics = buildICS(calEvent(t, c, trigger));
   upd(t, { cal: true }); renderEd(); render();
   if (viaShare) shareICS(ics, 'mahami-' + t.id); else openICS(ics, 'mahami-' + t.id);
   toast('اضغط «إضافة» في نافذة التقويم');
@@ -462,6 +475,254 @@ function calReview() {
   const ics = buildICS({ uid: 'weekly-review@mahami', title: 'مراجعة الأسبوع — مهامي', desc: 'افتح تطبيق مهامي ← المراجعة', date: P.nextDow(T(), 4, true), time: S.settings.reviewTime, dur: 30, rrule: 'FREQ=WEEKLY;BYDAY=TH', trigger: 'PT0S' });
   openICS(ics, 'mahami-review'); toast('اضغط «إضافة» في نافذة التقويم');
 }
+
+/* ---------- خطة اليوم ---------- */
+const CITIES = [['makkah', 'مكة', 21.4225, 39.8262], ['madinah', 'المدينة', 24.4672, 39.6111], ['riyadh', 'الرياض', 24.7136, 46.6753], ['jeddah', 'جدة', 21.4858, 39.1925],
+  ['dammam', 'الدمام', 26.4207, 50.0888], ['taif', 'الطائف', 21.2703, 40.4158], ['tabuk', 'تبوك', 28.3835, 36.5662], ['abha', 'أبها', 18.2164, 42.5053],
+  ['buraydah', 'بريدة', 26.3260, 43.9750], ['hail', 'حائل', 27.5114, 41.7208], ['jazan', 'جازان', 16.8892, 42.5511], ['najran', 'نجران', 17.4924, 44.1277]];
+const WDAYS = ['أحد', 'اثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'];
+const LOADS = [['heavy', 'ثقيلة'], ['coord', 'تنسيقية'], ['light', 'خفيفة']];
+const LOAD_L = { heavy: 'ثقيلة', coord: 'تنسيقية', light: 'خفيفة' };
+const LOAD_MIN = { heavy: 60, coord: 15, light: 30 };
+const EST = [15, 30, 45, 60, 90, 120];
+const kw = a => a.map(w => P.normalize(w).n);
+const COORD_W = kw(['اتصل', 'كلم', 'أرسل', 'ارسل', 'رد', 'تابع', 'ذكّر', 'نسّق', 'اجتماع', 'ايميل', 'إيميل', 'واتساب', 'احجز', 'اطلب', 'اسأل']);
+const HEAVY_W = kw(['تقرير', 'دراسة', 'اكتب', 'كتابة', 'حلل', 'تحليل', 'عرض', 'مذكرة', 'مقترح', 'خطة', 'برمجة', 'مراجعة ملف', 'صياغة']);
+function guessLoad(t) {
+  if (t.waitingOn) return 'coord';
+  const n = P.normalize(t.title || '').n;
+  if (COORD_W.some(w => n.includes(w))) return 'coord';
+  if (HEAVY_W.some(w => n.includes(w))) return 'heavy';
+  return 'light';
+}
+const loadOf = t => t.load || guessLoad(t);
+const toMin = s => { if (!s) return null; const [h, m] = s.split(':').map(Number); return h * 60 + m; };
+const hmOf = m => { m = ((m % 1440) + 1440) % 1440; return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); };
+const durL = n => { const d = durs.find(x => x[0] === n); return d ? d[1] : n + ' دقيقة'; };
+const lockSvg = '<svg class="lock" viewBox="0 0 24 24" width="14" height="14" aria-label="ثابت"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+
+function newPlan(d) { return { date: d, givens: { dayType: null, start: null, end: null, workStart: null, workEnd: null, busy: [], energy: 'normal' }, order: [], excluded: [], added: [] }; }
+function plan() {
+  const Td = T();
+  if (!S.plan || (S.plan.date !== Td && S.plan.date !== P.addDays(Td, 1))) S.plan = newPlan(Td);
+  const p = S.plan; p.givens = p.givens || newPlan(p.date).givens;
+  ['order', 'excluded', 'added'].forEach(k => { if (!Array.isArray(p[k])) p[k] = []; });
+  if (!Array.isArray(p.givens.busy)) p.givens.busy = [];
+  return p;
+}
+const savePlan = () => saveLocal();
+
+function prayersOf(D) {
+  const c = CITIES.find(x => x[0] === S.settings.city);
+  if (!c || !window.adhan) return null;
+  const [y, m, d] = D.split('-').map(Number);
+  const pt = new adhan.PrayerTimes(new adhan.Coordinates(c[2], c[3]), new Date(y, m - 1, d), adhan.CalculationMethod.UmmAlQura());
+  const mins = k => toMin(P.nowHM(pt[k]));
+  return { fajr: mins('fajr'), dhuhr: mins('dhuhr'), asr: mins('asr'), maghrib: mins('maghrib'), isha: mins('isha') };
+}
+
+/* يحسب الخطة: الثابت، والمرن اللي انحط، واللي ما لقى له وقت */
+function computePlan() {
+  const p = plan(), D = p.date, g = p.givens, st = S.settings, Td = T();
+  const pr = prayersOf(D);
+  if (!pr) return null;
+  const start = toMin(g.start || st.dayStart); let end = toMin(g.end || st.dayEnd); if (end <= start) end += 1440;
+  const work = g.dayType ? g.dayType === 'work' : (st.workDays || []).includes(P.dow(D));
+  const ws = toMin(g.workStart || st.workStart); let we = toMin(g.workEnd || st.workEnd); if (we <= ws) we += 1440;
+  const pm = Number(st.prayerMin) || 0, brk = Number(st.breakMin) || 0, fri = P.dow(D) === 5;
+  const fixed = [];
+  [['fajr', 'الفجر'], ['dhuhr', fri ? 'الجمعة' : 'الظهر'], ['asr', 'العصر'], ['maghrib', 'المغرب'], ['isha', 'العشاء']].forEach(([k, l]) => {
+    const a = pr[k]; if (a >= start && a < end) fixed.push({ kind: 'prayer', title: l, a, b: a + (k === 'dhuhr' && fri ? 60 : pm) });
+  });
+  g.busy.forEach(x => { const a = toMin(x.from), b = toMin(x.to); if (a != null && b != null && b > a) fixed.push({ kind: 'busy', title: 'مشغول', a, b }); });
+  const open = S.tasks.filter(t => !t.done);
+  const isFup = t => !t.date && t.waitingOn && t.followUp;
+  open.forEach(t => {
+    if (t.date === D && t.time) { const a = toMin(t.time); fixed.push({ kind: t.kind === 'appt' ? 'appt' : 'task', title: t.title, a, b: a + (t.dur || 60), t }); }
+    else if (isFup(t) && t.followUp === D && t.followUpTime) { const a = toMin(t.followUpTime); fixed.push({ kind: 'fup', title: 'متابعة مع ' + t.waitingOn + ': ' + t.title, a, b: a + 15, t }); }
+  });
+  const ex = new Set(p.excluded), seen = new Set(), flex = [];
+  const addF = (t, fup) => { if (seen.has(t.id) || ex.has(t.id)) return; seen.add(t.id); flex.push({ t, fup, late: fup ? t.followUp < D : (t.date && t.date < D) }); };
+  open.forEach(t => {
+    if (t.date && (t.date < D || (t.date === D && !t.time))) addF(t, false);
+    else if (isFup(t) && t.followUp <= D && !(t.followUp === D && t.followUpTime)) addF(t, true);
+  });
+  p.added.forEach(id => { const t = get(id); if (t && !t.done && !t.date && !t.waitingOn) addF(t, false); });
+  flex.forEach(f => { f.load = f.fup ? 'coord' : loadOf(f.t); f.dur = f.fup ? 15 : (f.t.est || LOAD_MIN[f.load]); });
+  const def = (x, y) => (x.t.priority === 'high' ? 0 : 1) - (y.t.priority === 'high' ? 0 : 1) || (x.late ? 0 : 1) - (y.late ? 0 : 1) || (x.t.createdAt || 0) - (y.t.createdAt || 0);
+  const oi = id => { const i = p.order.indexOf(id); return i < 0 ? Infinity : i; };
+  flex.sort((x, y) => (oi(x.t.id) - oi(y.t.id)) || (oi(x.t.id) === Infinity ? def(x, y) : 0));
+
+  // المناطق
+  let from = start;
+  if (D === Td) { const now = toMin(P.nowHM(new Date())); const r = Math.ceil(now / 5) * 5; if (r > from) from = r; }
+  const Z = (a, b) => [Math.max(a, from), Math.min(b, end)];
+  const z = work
+    ? { before: Z(start, ws), work: Z(ws, we), workAsr: Z(pr.asr + pm, we), after: Z(we, end), isha: Z(pr.isha + pm, end) }
+    : { morning: Z(start, pr.dhuhr), asr: Z(pr.asr + pm, end), isha: Z(pr.isha + pm, end), any: Z(start, end) };
+  const PREF = work
+    ? { 'w-heavy': ['before', 'work'], 'w-coord': ['workAsr', 'before', 'work'], 'w-light': ['work'], 'p-heavy': ['before', 'isha'], 'p-coord': ['before', 'after'], 'p-light': ['after', 'before'] }
+    : { 'w-heavy': ['morning', 'isha', 'any'], 'w-coord': ['asr', 'any'], 'w-light': ['any'], 'p-heavy': ['morning', 'isha', 'any'], 'p-coord': ['asr', 'any'], 'p-light': ['any'] };
+  const occ = fixed.map(f => [f.a, f.b]);
+  const fit = ([za, zb], dur) => {
+    let t = za, moved = true;
+    while (moved) { moved = false; for (const [a, b] of occ) if (t < b && a < t + dur) { t = b; moved = true; } }
+    return t + dur <= zb ? t : null;
+  };
+  const placed = [], unplaced = []; let heavyN = 0;
+  for (const f of flex) {
+    if (g.energy === 'low' && f.load === 'heavy' && heavyN >= 1) { unplaced.push(f); continue; }
+    let at = null;
+    for (const k of PREF[(f.t.cat === 'عمل' ? 'w-' : 'p-') + f.load]) { at = fit(z[k], f.dur); if (at != null) break; }
+    if (at == null) { unplaced.push(f); continue; }
+    f.a = at; f.b = at + f.dur; occ.push([f.a, f.b + brk]); placed.push(f);
+    if (f.load === 'heavy') heavyN++;
+  }
+  const rows = fixed.map(f => Object.assign({ fixed: true }, f)).concat(placed).sort((x, y) => x.a - y.a || (x.fixed ? -1 : 1));
+  return { D, work, start, end, rows, placed, unplaced, flex };
+}
+
+let planText = '', planHeard = null, planICS = null, planOpenG = true;
+function vPlan() {
+  const p = plan(), D = p.date, Td = T(), g = p.givens, st = S.settings;
+  let h = `<div class="f" style="margin-top:6px">${seg('planD', [[Td, 'اليوم'], [P.addDays(Td, 1), 'بكرة']], D)}</div>`;
+  if (!prayersOf(D)) return h + `<div class="banner"><span>اختر مدينتك من الإعدادات عشان تنحسب أوقات الصلاة</span><button type="button" data-act="goSet">الإعدادات</button></div>`;
+  const R = computePlan();
+  const tIn = (id, k, v, lbl) => `<div class="f"><label for="${id}">${lbl}</label><input type="time" class="in" id="${id}" data-g="${k}" value="${v || ''}"></div>`;
+  h += `<details class="box givens"${planOpenG ? ' open' : ''}><summary>معطيات اليوم</summary>
+    <div class="f" style="margin-top:10px">${seg('g_dayType', [['work', 'دوام'], ['off', 'إجازة']], R.work ? 'work' : 'off')}</div>
+    <div class="two">${tIn('gS', 'start', g.start || st.dayStart, 'أبدأ')}${tIn('gE', 'end', g.end || st.dayEnd, 'أخلص')}</div>
+    ${R.work ? `<div class="two">${tIn('gWS', 'workStart', g.workStart || st.workStart, 'الدوام من')}${tIn('gWE', 'workEnd', g.workEnd || st.workEnd, 'إلى')}</div>` : ''}
+    <div class="f"><span class="lb">مشغول</span>${g.busy.map((x, i) => `<div class="busy" data-bi="${i}"><input type="time" class="in" aria-label="من" data-b="from" value="${x.from || ''}"><span>–</span><input type="time" class="in" aria-label="إلى" data-b="to" value="${x.to || ''}"><button type="button" class="x" data-act="busyDel" aria-label="حذف الفترة">×</button></div>`).join('')}
+      <button type="button" class="chip" data-act="busyAdd" style="justify-self:start">أضف فترة</button></div>
+    <div class="f"><span class="lb">طاقتي اليوم</span>${seg('g_energy', [['high', 'عالية'], ['normal', 'عادية'], ['low', 'منخفضة']], g.energy || 'normal')}</div>
+    <div class="f" style="margin:0"><label for="gTxt">اكتب بكلامك</label><div class="addStep" style="margin:0"><input class="in" id="gTxt" value="${esc(planText)}" placeholder="مثلاً: مشغول من 9 إلى 10 الصبح وتعبان" enterkeyhint="done"><button type="button" class="btn" data-act="planApply">طبّق</button></div>
+      ${planHeard ? `${planHeard.ok.length ? `<p class="small" style="margin:6px 0 0">فهمت: ${esc(planHeard.ok.join('، '))}</p>` : ''}${planHeard.no.length ? `<p class="small" style="margin:4px 0 0;color:var(--red)">ما فهمت: ${esc(planHeard.no.join('، '))}</p>` : ''}` : ''}</div>
+  </details>`;
+  const range = (a, b) => `${t12(hmOf(a))} – ${t12(hmOf(b))}`;
+  const fixK = { prayer: 'صلاة', busy: 'مشغول', appt: 'موعد', task: 'مهمة', fup: 'متابعة' };
+  const flexRows = R.rows.filter(r => !r.fixed);
+  h += R.rows.length ? `<ul class="plan">${R.rows.map(r => {
+    if (r.fixed) return `<li class="pr fixed"${r.t ? ` data-id="${esc(r.t.id)}"` : ''}><span class="pt">${range(r.a, r.b)}</span><div class="pb">${r.t ? `<button type="button" class="bd" data-act="open">` : '<div>'}<div class="ti">${lockSvg}${esc(r.title)}</div>${r.t ? '</button>' : '</div>'}<div class="mt"><span>${fixK[r.kind]}</span><span>${esc(durL(r.b - r.a))}</span></div></div></li>`;
+    const i = flexRows.indexOf(r), t = r.t;
+    return `<li class="pr" data-id="${esc(t.id)}"><span class="pt">${range(r.a, r.b)}</span><div class="pb"><button type="button" class="bd" data-act="open"><div class="ti">${esc(r.fup ? 'متابعة مع ' + t.waitingOn + ': ' + t.title : t.title)}</div></button>
+      <div class="qa"><button type="button" class="chip" data-act="planType"${r.fup ? ' disabled' : ''}>${LOAD_L[r.load]}</button>
+      ${r.fup ? `<span class="chip ro">${durL(15)}</span>` : `<select class="chip" data-pdur aria-label="المدة">${EST.map(v => `<option value="${v}"${v === r.dur ? ' selected' : ''}>${durL(v)}</option>`).join('')}${EST.includes(r.dur) ? '' : `<option value="${r.dur}" selected>${durL(r.dur)}</option>`}</select>`}
+      <button type="button" class="chip" data-act="planUp" aria-label="قدّمها"${i === 0 ? ' disabled' : ''}>↑</button><button type="button" class="chip" data-act="planDown" aria-label="أخّرها"${i === flexRows.length - 1 ? ' disabled' : ''}>↓</button>
+      <button type="button" class="chip" data-act="planEx">شيلها اليوم</button></div></div></li>`;
+  }).join('')}</ul>` : `<div class="empty">ما فيه شي في خطة هذا اليوم.</div>`;
+  h += `<section><button type="button" class="btn pri full" data-act="planApprove"${R.placed.length ? '' : ' disabled'}>اعتمد الخطة</button>
+    <label class="cbx"><input type="checkbox" id="planCal"${st.planToCal ? ' checked' : ''}> وأضفها للتقويم</label>
+    ${planICS && planICS.D === D ? '<button type="button" class="link" data-act="planShare">ما طلعت لك نافذة التقويم؟ جرّب من هنا</button>' : ''}</section>`;
+  if (R.unplaced.length) h += `<section><h3 class="late">ما لقيت لها وقت اليوم <span class="n">${R.unplaced.length}</span></h3><ul>${R.unplaced.map(f => `<li class="pr" data-id="${esc(f.t.id)}"><div class="pb"><button type="button" class="bd" data-act="open"><div class="ti">${esc(f.t.title)}</div><div class="mt"><span>${LOAD_L[f.load]}</span><span>${esc(durL(f.dur))}</span></div></button>
+    <div class="qa"><button type="button" class="chip" data-act="planTmrw">انقلها لبكرة</button></div></div></li>`).join('')}</ul></section>`;
+  const und = S.tasks.filter(t => !t.done && !t.date && !t.waitingOn && !p.added.includes(t.id)).sort(sortT);
+  if (und.length) h += `<section><h3>أضف من المهام اللي بدون تاريخ <span class="n">${und.length}</span></h3><ul>${und.map(t => `<li class="pr" data-id="${esc(t.id)}"><div class="pb" style="display:flex;gap:10px;align-items:center"><button type="button" class="bd" data-act="open" style="flex:1"><div class="ti">${esc(t.title)}</div></button><button type="button" class="chip" data-act="planAdd" aria-label="أضفها للخطة">+</button></div></li>`).join('')}</ul></section>`;
+  return h;
+}
+
+/* «اكتب بكلامك»: يفهم صيغ محددة بس */
+function heard(src) {
+  const { n, map } = P.normalize(src), used = [], ok = [], res = {};
+  const take = (a, b) => used.push([a, b]);
+  const TM = /(?:(?:الساعه|ساعه)\s*)?\d{1,2}(?::\d{2})?(?:\s*(?:ونص|ونصف|وربع|وثلث|الا ربع|الا ثلث))?/y;
+  const timeAt = i => {
+    TM.lastIndex = i; const m = TM.exec(n); if (!m) return null;
+    let e = i + m[0].length; const w = /\s*(\S+)/y; w.lastIndex = e; const mw = w.exec(n);
+    if (mw) { const word = mw[1].replace(/[،,.؛;!?]+$/, ''); const r = P.parseTime(m[0] + ' ' + word); if (r) return { hm: r, end: e + mw[0].length - (mw[1].length - word.length), per: word }; }
+    const r = P.parseTime(m[0]); return r ? { hm: r, end: e, per: null } : null;
+  };
+  let m; const rb = /(?:مشغول|عندي)(?:\s+\S+){0,6}?\s+من\s+/g;
+  while ((m = rb.exec(n))) {
+    const x = timeAt(m.index + m[0].length); if (!x) continue;
+    const sep = /\s*(?:الي|لين|ل)\s*/y; sep.lastIndex = x.end; const ms = sep.exec(n); if (!ms) continue;
+    const y = timeAt(x.end + ms[0].length); if (!y) continue;
+    let a = x.hm; if (!x.per && y.per) { const a2 = P.parseTime(n.slice(m.index + m[0].length, x.end) + ' ' + y.per); if (a2 && a2 <= y.hm) a = a2; }
+    (res.busy = res.busy || []).push({ from: a, to: y.hm }); ok.push(`مشغول ${t12(a)} – ${t12(y.hm)}`); take(m.index, y.end); rb.lastIndex = y.end;
+  }
+  const one = (rx, fn) => { const r = new RegExp(rx, 'g'); let q; while ((q = r.exec(n))) { if (used.some(([a, b]) => q.index < b && a < q.index + q[0].length)) continue; if (fn(q) !== false) return true; } return false; };
+  one('(?:ابدا|اصحي)\\s+', q => { const x = timeAt(q.index + q[0].length); if (!x) return false; res.start = x.hm; ok.push('أبدأ ' + t12(x.hm)); take(q.index, x.end); });
+  one('(?:اخلص|انام)\\s+', q => { const x = timeAt(q.index + q[0].length); if (!x) return false; res.end = x.hm; ok.push('أخلص ' + t12(x.hm)); take(q.index, x.end); });
+  if (one('ما عندي دوام|اجازه', q => { take(q.index, q.index + q[0].length); })) { res.dayType = 'off'; ok.push('إجازة'); }
+  else if (one('دوام', q => { take(q.index, q.index + q[0].length); })) { res.dayType = 'work'; ok.push('دوام'); }
+  if (one('تعبان|طاقتي قليله|مرهق', q => { take(q.index, q.index + q[0].length); })) { res.energy = 'low'; ok.push('طاقتي منخفضة'); }
+  else if (one('نشيط|طاقتي عاليه', q => { take(q.index, q.index + q[0].length); })) { res.energy = 'high'; ok.push('طاقتي عالية'); }
+  // الباقي من النص الأصلي
+  let rest = '', last = 0; used.sort((x, y) => x[0] - y[0]);
+  for (const [a, b] of used) { const oa = map[a], ob = map[b]; if (oa < last) continue; rest += src.slice(last, oa) + '|'; last = ob; }
+  rest += src.slice(last);
+  const FILL = new Set(['و', 'ثم', 'بعدين', 'اليوم', 'بس', 'انا', 'وانا']);
+  const no = rest.split(/[|،,.؛;\n]+/).map(s => s.trim().split(/\s+/).filter(w => w && !FILL.has(P.normalize(w).n)).join(' ')).filter(Boolean);
+  return { res, ok, no };
+}
+
+function planApply() {
+  const p = plan(), g = p.givens, h = heard(planText);
+  if (h.res.busy) h.res.busy.forEach(b => { if (!g.busy.some(x => x.from === b.from && x.to === b.to)) g.busy.push(b); });
+  ['start', 'end', 'dayType', 'energy'].forEach(k => { if (h.res[k]) g[k] = h.res[k]; });
+  planHeard = { ok: h.ok, no: h.no }; savePlan(); render();
+}
+function planMove(t, dir) {
+  const p = plan(), R = computePlan(), rows = R.rows.filter(r => !r.fixed), i = rows.findIndex(r => r.t.id === t.id), j = i + dir;
+  if (i < 0 || j < 0 || j >= rows.length) return;
+  p.order = R.flex.map(f => f.t.id);
+  const a = p.order.indexOf(rows[i].t.id), b = p.order.indexOf(rows[j].t.id);
+  [p.order[a], p.order[b]] = [p.order[b], p.order[a]];
+  savePlan(); render();
+}
+function planApprove() {
+  const p = plan(), R = computePlan(); if (!R || !R.placed.length) return;
+  const toCal = !!S.settings.planToCal, evs = [];
+  R.placed.forEach(f => {
+    const t = f.t, d = f.a >= 1440 ? P.addDays(p.date, 1) : p.date, tm = hmOf(f.a);
+    if (f.fup) upd(t, { followUp: d, followUpTime: tm, cal: toCal });
+    else upd(t, { date: d, time: tm, dur: f.dur, cal: toCal });
+    if (toCal) evs.push(calEvent(t, calTarget(t), t.kind === 'appt' ? '-PT15M' : 'PT0S'));
+  });
+  const n = R.placed.length;
+  if (toCal) {
+    const ics = buildICSAll(evs); planICS = { D: p.date, ics };
+    render(); openICS(ics, 'mahami-plan-' + p.date);
+    toast(`انحطت أوقات ${n} مهام ✓ اضغط «إضافة الكل» في نافذة التقويم`);
+  } else { planICS = null; render(); toast(`انحطت أوقات ${n} مهام ✓`); }
+}
+function planAct(act, b, t) {
+  const p = plan();
+  if (act === 'plan') return go('plan');
+  if (act === 'goSet') { renderSet(); show('#setSheet'); return; }
+  if (act === 'planApply') { const i = $('#gTxt'); if (i) planText = i.value; return planApply(); }
+  if (act === 'busyAdd') { p.givens.busy.push({ from: null, to: null }); savePlan(); return render(); }
+  if (act === 'busyDel') { p.givens.busy.splice(+b.closest('[data-bi]').dataset.bi, 1); savePlan(); return render(); }
+  if (act === 'planApprove') return planApprove();
+  if (act === 'planShare') return planICS && shareICS(planICS.ics, 'mahami-plan-' + planICS.D);
+  if (!t) return;
+  if (act === 'planUp' || act === 'planDown') return planMove(t, act === 'planUp' ? -1 : 1);
+  if (act === 'planType') { const ks = ['heavy', 'coord', 'light']; upd(t, { load: ks[(ks.indexOf(loadOf(t)) + 1) % 3] }); return render(); }
+  if (act === 'planEx') { p.excluded.push(t.id); savePlan(); render(); return toast('شلتها من خطة اليوم', 'تراجع', () => { const q = plan(), i = q.excluded.indexOf(t.id); if (i >= 0) q.excluded.splice(i, 1); savePlan(); render(); }); }
+  if (act === 'planAdd') { p.added.push(t.id); savePlan(); return render(); }
+  if (act === 'planTmrw') {
+    const d = P.addDays(p.date, 1);
+    if (!t.date && t.waitingOn) upd(t, { followUp: d, cal: false }); else upd(t, { date: d, cal: false });
+    render(); return toast('انتقلت لـ' + rel(d));
+  }
+}
+$('#view').addEventListener('click', e => {
+  const sb = e.target.closest('.seg button'); if (!sb || tab !== 'plan') return;
+  const k = sb.parentElement.dataset.k, v = sb.dataset.v, p = plan();
+  if (k === 'planD') { if (v !== p.date) { S.plan = newPlan(v); planHeard = null; planText = ''; planICS = null; savePlan(); } return render(); }
+  if (k === 'g_dayType' || k === 'g_energy') { p.givens[k.slice(2)] = v; savePlan(); render(); }
+});
+$('#view').addEventListener('change', e => {
+  if (tab !== 'plan') return;
+  const el = e.target, p = plan(), g = p.givens;
+  if (el.id === 'planCal') return setSetting('planToCal', el.checked);
+  if (el.dataset.g) { if (el.value) g[el.dataset.g] = el.value; savePlan(); return render(); }
+  if (el.dataset.b) { g.busy[+el.closest('[data-bi]').dataset.bi][el.dataset.b] = el.value || null; savePlan(); return render(); }
+  if (el.hasAttribute('data-pdur')) { const t = get(el.closest('li[data-id]').dataset.id); if (t) { upd(t, { est: +el.value }); render(); } }
+});
+$('#view').addEventListener('input', e => { if (e.target.id === 'gTxt') planText = e.target.value; });
+$('#view').addEventListener('keydown', e => { if (e.target.id === 'gTxt' && e.key === 'Enter' && !e.isComposing) { e.preventDefault(); planText = e.target.value; planApply(); } });
+$('#view').addEventListener('toggle', e => { if (e.target.classList && e.target.classList.contains('givens')) planOpenG = e.target.open; }, true);
 
 /* ---------- الإعدادات والنسخ الاحتياطي ---------- */
 $('#gear').addEventListener('click', () => { renderSet(); show('#setSheet'); });
@@ -474,6 +735,16 @@ function renderSet() {
     <div class="f"><label for="sWW">كلمات تخص شغلك</label><input class="in" id="sWW" data-s="workWords" value="${esc(s.workWords || '')}" placeholder="مثلاً: اسم جهتك، شركات تتعامل معها"></div>
     <p class="small" style="margin:-8px 0 14px">افصل بينها بفاصلة. المهمة اللي فيها وحدة منها تتصنف «عمل». تتزامن مع حسابك إذا دخلت.</p>
     <div class="f"><span class="lb">المجال لما ما أعرف أصنّف</span>${seg('lastCat', CATS.map(c => [c, c]), s.lastCat)}</div>
+    <div class="box"><h4>خطة اليوم</h4>
+      <div class="f"><label for="sCity">مدينتي</label><select class="in" id="sCity" data-s="city"><option value=""${s.city ? '' : ' selected'}>اختر مدينتك</option>${CITIES.map(([k, l]) => `<option value="${k}"${s.city === k ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
+      <p class="small" style="margin:-8px 0 14px">أوقات الصلاة تنحسب بتقويم أم القرى.</p>
+      <div class="two"><div class="f"><label for="sDS">بداية يومي</label><input type="time" class="in" id="sDS" data-s="dayStart" value="${s.dayStart}"></div>
+        <div class="f"><label for="sDE">نهاية يومي</label><input type="time" class="in" id="sDE" data-s="dayEnd" value="${s.dayEnd}"></div></div>
+      <div class="two"><div class="f"><label for="sWS">الدوام من</label><input type="time" class="in" id="sWS" data-s="workStart" value="${s.workStart}"></div>
+        <div class="f"><label for="sWE">إلى</label><input type="time" class="in" id="sWE" data-s="workEnd" value="${s.workEnd}"></div></div>
+      <div class="f"><span class="lb">أيام الدوام</span><div class="seg wdays" role="group" data-k="workDays">${WDAYS.map((l, i) => `<button type="button" data-v="${i}" aria-pressed="${(s.workDays || []).includes(i)}">${l}</button>`).join('')}</div></div>
+      <div class="two"><div class="f"><label for="sPM">مدة الصلاة (دقيقة)</label><input type="number" inputmode="numeric" min="0" max="120" class="in" id="sPM" data-s="prayerMin" value="${s.prayerMin}"></div>
+        <div class="f" style="margin-bottom:0"><label for="sBM">استراحة بعد كل مهمة (دقيقة)</label><input type="number" inputmode="numeric" min="0" max="120" class="in" id="sBM" data-s="breakMin" value="${s.breakMin}"></div></div></div>
     ${framed || !Sync ? '' : `<div class="box" id="syncBox">${syncBoxHTML()}</div>`}
     <div class="box"><h4>النسخة الاحتياطية</h4><p>${Sync && Sync.status().signedIn ? 'مهامك تتزامن مع حسابك، وهذي النسخة احتياط إضافي.' : 'مهامك محفوظة في هذا الجوال بس.'} إذا حذفت التطبيق أو مسحت بيانات Safari تروح، فصدّر نسخة كل فترة واحفظها في «الملفات» أو iCloud. آخر نسخة: ${esc(lb)}.</p>
       ${framed ? '<p style="margin:0">التصدير والاستيراد يشتغلون بعد تثبيت التطبيق.</p>' : ''}<div class="row2"${framed ? ' hidden' : ''}><button type="button" class="btn pri" data-act="export">صدّر نسخة</button><label class="btn" style="display:grid;place-items:center;cursor:pointer">استورد نسخة<input type="file" id="impIn" accept="application/json,.json" hidden></label></div></div>
@@ -484,10 +755,14 @@ function renderSet() {
 $('#setBody').addEventListener('change', e => {
   if (e.target.id === 'impIn') return importBackup(e.target.files && e.target.files[0]);
   const k = e.target.dataset.s; if (k === 'workWords') { setSetting('workWords', e.target.value.trim()); toast('انحفظت الكلمات'); return; }
+  if (k === 'city') { setSetting('city', e.target.value || null); render(); return; }
+  if (k === 'prayerMin' || k === 'breakMin') { const n = Math.round(+e.target.value); if (e.target.value !== '' && n >= 0 && n <= 120) { setSetting(k, n); render(); } else e.target.value = S.settings[k]; return; }
   if (k && /^\d{2}:\d{2}$/.test(e.target.value)) { setSetting(k, e.target.value); render(); }
 });
 $('#setBody').addEventListener('click', e => {
-  const sb = e.target.closest('.seg button'); if (sb) { setSetting('lastCat', sb.dataset.v); renderSet(); return; }
+  const sb = e.target.closest('.seg button');
+  if (sb && sb.parentElement.dataset.k === 'workDays') { const d = +sb.dataset.v, cur = (S.settings.workDays || []).slice(), i = cur.indexOf(d); if (i < 0) cur.push(d); else cur.splice(i, 1); setSetting('workDays', cur.sort()); renderSet(); render(); return; }
+  if (sb) { setSetting('lastCat', sb.dataset.v); renderSet(); return; }
   const b = e.target.closest('[data-act]'); if (!b || b.closest('#syncBox')) return;
   if (b.dataset.act === 'export') exportBackup();
   if (b.dataset.act === 'calReview') calReview();

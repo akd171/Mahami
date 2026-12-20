@@ -10,7 +10,7 @@
 const CFG = { apiKey: 'AIzaSyAcgiFBcOtRKMqauwBm__guSHxQ_us3Ufc', projectId: 'mahami-b91d0' };
 const AUTH_KEY = 'mahami.auth';
 const DAY = 864e5, TOMB_KEEP = 60 * DAY;
-const SYNC_SETTINGS = ['remTime', 'reviewTime', 'lastCat', 'workWords'];
+const SYNC_SETTINGS = ['remTime', 'reviewTime', 'lastCat', 'workWords', 'dayStart', 'dayEnd', 'workStart', 'workEnd', 'workDays', 'prayerMin', 'breakMin', 'city', 'planToCal'];
 
 /* ---------- الدمج (دالة نقية، تنختبر لحالها) ---------- */
 function pickSettings(s) { const o = {}; for (const k of SYNC_SETTINGS) if (s && s[k] !== undefined) o[k] = s[k]; return o; }
