@@ -174,3 +174,6 @@ select.chip{appearance:none;-webkit-appearance:none}
 .lock{fill:none;stroke:currentColor;stroke-width:2;vertical-align:-2px;margin-inline-end:5px}
 .cbx{display:flex;align-items:center;gap:8px;margin:10px 2px 0;font-size:15px;font-weight:600;min-height:40px}
 .cbx input{width:20px;height:20px;accent-color:var(--ink)}
+
+/* فلتر عمل | شخصي */
+.chips[data-f="flt"]{margin-top:8px}

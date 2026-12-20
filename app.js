@@ -71,6 +71,24 @@ function row(t, o) {
 const list = (items, o) => `<ul>${items.map(t => row(t, o)).join('')}</ul>`;
 const sec = (title, items, o, cls) => items.length ? `<section><h3 class="${cls || ''}">${title} <span class="n">${items.length}</span></h3>${list(items, o)}</section>` : '';
 const waitQA = t => `<div class="qa"><button type="button" class="chip" data-act="copyMsg">انسخ رسالة تذكير</button><button type="button" class="chip" data-act="nudged">تابعت، أجّل يومين</button></div>`;
+/* فلتر «عمل | شخصي | الكل» لتبويبي اليوم والقادم: محلي بس، وما يتزامن */
+const FKEY = 'mahami.filter';
+const fltMatch = (t, f) => f === 'all' || (f === 'work' ? t.cat === 'عمل' : t.cat !== 'عمل');
+function fltPeriod() {
+  const Td = T(), hm = s => { const [h, m] = String(s || '').split(':').map(Number); return h * 60 + m; };
+  const now = hm(P.nowHM(new Date())), on = (S.settings.workDays || []).includes(P.dow(Td)) && now >= hm(S.settings.workStart) && now < hm(S.settings.workEnd);
+  return Td + '|' + (on ? 'work' : 'off');
+}
+function flt() {
+  const per = fltPeriod(); let o = null;
+  try { o = JSON.parse(localStorage.getItem(FKEY)); } catch (e) {}
+  if (o && o.period === per && ['work', 'personal', 'all'].includes(o.v)) return o.v;
+  return per.endsWith('|work') ? 'work' : 'personal';
+}
+function setFlt(v) { try { localStorage.setItem(FKEY, JSON.stringify({ v, period: fltPeriod() })); } catch (e) {} render(); }
+const fltChips = f => `<div class="chips" data-f="flt">${[['work', 'عمل'], ['personal', 'شخصي'], ['all', 'الكل']].map(([v, l]) => `<button type="button" data-v="${v}" aria-pressed="${f === v}">${l}</button>`).join('')}</div>`;
+const fltOther = (f, n) => f !== 'all' && n ? `<button type="button" class="link" data-act="fltOther">وفيه ${n} ${f === 'work' ? 'شخصي' : 'عمل'}</button>` : '';
+const fltEmpty = (f, n) => `<div class="empty">ما فيه شي في «${f === 'work' ? 'عمل' : 'شخصي'}» هنا${n ? `<div>${fltOther(f, n)}</div>` : ''}</div>`;
 const seg = (k, opts, val) => `<div class="seg" role="group" data-k="${k}">${opts.map(([v, l]) => `<button type="button" data-v="${esc(v)}" aria-pressed="${v === val}">${esc(l)}</button>`).join('')}</div>`;
 
 /* ---------- الشاشات ---------- */
@@ -79,7 +97,10 @@ const standalone = window.navigator.standalone === true || (window.matchMedia &&
 let framed = false; try { framed = window.top !== window; } catch (e) { framed = true; }
 
 function vToday() {
-  const Td = T(), L = S.tasks.filter(t => !t.done);
+  const Td = T(), f = flt(), L0 = S.tasks.filter(t => !t.done), L = L0.filter(t => fltMatch(t, f));
+  const attn = t => (t.date && t.date <= Td) || (t.waitingOn && t.followUp && t.followUp <= Td);
+  const other = f === 'all' ? 0 : L0.filter(t => !fltMatch(t, f) && attn(t)).length;
+  const hidAll = f !== 'all' && L0.some(t => !fltMatch(t, f) && (attn(t) || (t.date && P.diff(t.date, Td) >= 1 && P.diff(t.date, Td) <= 2) || (!t.date && !t.waitingOn && t.priority === 'high')));
   const late = L.filter(t => t.date && t.date < Td).sort(sortT);
   const appts = L.filter(t => t.date === Td && t.kind === 'appt').sort(sortT);
   const due = L.filter(t => t.date === Td && t.kind !== 'appt').sort(sortT);
@@ -87,23 +108,26 @@ function vToday() {
   const soon = L.filter(t => t.date && P.diff(t.date, Td) >= 1 && P.diff(t.date, Td) <= 2).sort(sortT);
   const hiNo = L.filter(t => !t.date && !t.waitingOn && t.priority === 'high').sort(sortT);
   const n = late.length + appts.length + due.length + fups.length;
-  let h = `<button type="button" class="btn full planBtn" data-act="plan">خطّط يومي</button><div class="att${n ? '' : ' calm'}"><b>${n}</b><span>${n ? 'تحتاج انتباهك اليوم' + (late.length ? `<br>منها ${late.length} متأخرة` : '') : 'ما فيه شي مطلوب<br>منك اليوم'}</span></div>`;
+  const hid = hidAll && !n && !soon.length && !hiNo.length;
+  let h = `<button type="button" class="btn full planBtn" data-act="plan">خطّط يومي</button>${fltChips(f)}${hid ? '' : fltOther(f, other)}<div class="att${n ? '' : ' calm'}"><b>${n}</b><span>${n ? 'تحتاج انتباهك اليوم' + (late.length ? `<br>منها ${late.length} متأخرة` : '') : 'ما فيه شي مطلوب<br>منك اليوم'}</span></div>`;
   if (isIOS && !standalone && !framed && !S.settings.installHidden) h += `<div class="banner"><span>ثبّته على جوالك: زر المشاركة ثم «إضافة إلى الشاشة الرئيسية».</span><button type="button" data-act="hideInstall">تم</button></div>`;
   const lb = S.settings.lastBackup;
   if (!framed && S.tasks.length >= 5 && (!lb || Date.now() - lb > 30 * 864e5)) h += `<div class="banner"><span>${lb ? 'مر شهر على آخر نسخة احتياطية.' : 'ما سويت نسخة احتياطية للحين.'}</span><button type="button" data-act="backup">صدّر نسخة</button></div>`;
   h += sec('متأخرة', late, null, 'late') + sec('مواعيد اليوم', appts, { noDate: true }) + sec('مطلوبة اليوم', due, { noDate: true }) +
     sec('تابع اليوم', fups, { noFup: true, qa: waitQA }) + sec('بكرة وبعده', soon) + sec('مهمة وبدون موعد', hiNo);
   if (!S.tasks.length) h += `<div class="empty"><b>أهلاً</b>اضغط «أضف» تحت واكتب أي مهمة أو موعد بكلامك العادي، ولو كذا وحدة مرة وحدة، كل وحدة في سطر.</div>`;
+  else if (hid) h += fltEmpty(f, other);
   else if (!n && !soon.length && !hiNo.length) h += `<div class="empty"><b>يومك فاضي</b>شوف «القادم» أو «الكل» لباقي المهام.</div>`;
   return h;
 }
 
 function vNext() {
-  const Td = T(), L = S.tasks.filter(t => !t.done && keyDate(t) && keyDate(t) > Td);
-  if (!L.length) return `<div class="empty"><b>ما فيه شي قادم</b>المهام اللي لها تاريخ بعد اليوم تطلع هنا.</div>`;
+  const Td = T(), f = flt(), L0 = S.tasks.filter(t => !t.done && keyDate(t) && keyDate(t) > Td), L = L0.filter(t => fltMatch(t, f)), other = L0.length - L.length;
+  if (!L0.length) return fltChips(f) + `<div class="empty"><b>ما فيه شي قادم</b>المهام اللي لها تاريخ بعد اليوم تطلع هنا.</div>`;
+  if (!L.length) return fltChips(f) + fltEmpty(f, other);
   const groups = new Map(), later = [];
   for (const t of L) { const k = keyDate(t); if (P.diff(k, Td) <= 14) { if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t); } else later.push(t); }
-  let h = '';
+  let h = fltChips(f) + fltOther(f, other);
   for (const k of [...groups.keys()].sort()) {
     const items = groups.get(k).sort((a, b) => (a.time || '99').localeCompare(b.time || '99') || prank(a.priority) - prank(b.priority));
     const n = P.diff(k, Td);
@@ -180,7 +204,7 @@ function render() {
   $('#view').innerHTML = VIEWS[tab]();
   document.querySelectorAll('.tabs button').forEach(b => { if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   const L = S.tasks.filter(t => !t.done);
-  const nT = L.filter(t => (t.date && t.date <= Td) || (t.waitingOn && t.followUp && t.followUp <= Td)).length;
+  const fl = flt(), nT = L.filter(t => fltMatch(t, fl) && ((t.date && t.date <= Td) || (t.waitingOn && t.followUp && t.followUp <= Td))).length;
   const nW = L.filter(t => t.waitingOn && t.followUp && t.followUp <= Td).length;
   const d1 = $('#dotToday'), d2 = $('#dotWait');
   d1.textContent = nT; d1.classList.toggle('on', nT > 0);
@@ -247,11 +271,13 @@ $('#view').addEventListener('click', e => {
   if (act === 'hideInstall') { S.settings.installHidden = true; save(); return render(); }
   if (act === 'backup') return exportBackup();
   if (act === 'calReview') return calReview();
+  if (act === 'fltOther') return setFlt(flt() === 'work' ? 'personal' : 'work');
   planAct(act, b, t);
 });
 $('#view').addEventListener('input', e => { if (e.target.id === 'q') { fQ = e.target.value; $('#allList').innerHTML = allList(); } });
 $('#view').addEventListener('click', e => {
   const b = e.target.closest('.chips button'); if (!b) return;
+  if (b.parentElement.dataset.f === 'flt') return setFlt(b.dataset.v);
   const f = b.parentElement.dataset.f; if (f === 'cat') fCat = b.dataset.v; else fScope = b.dataset.v;
   b.parentElement.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b));
   $('#allList').innerHTML = allList();
