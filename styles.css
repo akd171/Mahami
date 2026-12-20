@@ -177,3 +177,26 @@ select.chip{appearance:none;-webkit-appearance:none}
 
 /* فلتر عمل | شخصي */
 .chips[data-f="flt"]{margin-top:8px}
+
+/* التقويم الشهري في «القادم» */
+.calHead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:14px 0 6px}
+.calT{font-size:19px;color:var(--ink);margin:0}
+.calNav{display:flex;gap:6px}
+.calNav .chip{min-height:38px;padding:0 12px}
+.calG{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px}
+.cw{text-align:center;font-size:12.5px;color:var(--mute);font-weight:700;padding:2px 0}
+.cd{border:1.5px solid transparent;background:none;border-radius:10px;min-height:50px;padding:4px 0 3px;display:grid;justify-items:center;align-content:start;gap:3px;font-variant-numeric:tabular-nums}
+.cd span{font-size:15px;font-weight:600;line-height:1.2}
+.cd b{display:flex;gap:3px;align-items:center;min-height:9px}
+.cd.out{color:var(--mute);opacity:.45}
+.cd.today{border-color:var(--acc)}
+.cd.sel{background:var(--card)}
+.cdot{width:7px;height:7px;border-radius:50%;background:var(--mute)}
+.cdot.c-in{background:var(--ok)}
+.cdot.c-stale{background:var(--org)}
+.more{font-style:normal;font-size:11px;font-weight:700;color:var(--mute)}
+
+/* السحب للتحديث */
+#ptr{position:fixed;z-index:6;top:calc(var(--safeT) + 8px);left:50%;transform:translate(-50%,-12px);opacity:0;pointer-events:none;
+  background:var(--ink);color:var(--bg);border-radius:99px;padding:6px 14px;font-size:14px;font-weight:600;transition:opacity .15s,transform .15s}
+#ptr.on{opacity:1;transform:translate(-50%,0)}

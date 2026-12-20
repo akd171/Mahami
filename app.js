@@ -62,7 +62,7 @@ function row(t, o) {
   if (t.priority === 'high' && !t.done) m.push('<span class="hiTag">مهم</span>');
   if (t.steps && t.steps.length) m.push(`<span>الخطوات ${t.steps.filter(x => x.done).length}/${t.steps.length}</span>`);
   if (!o.noCat) m.push(`<span>${esc(t.cat)}</span>`);
-  if (t.cal && !t.done) m.push('<span>في التقويم</span>');
+  if (!t.done) { const cs = calStatus(t); if (cs === 'in') m.push('<span>في التقويم</span>'); else if (cs === 'stale') m.push('<span class="pl soon">حدّث التقويم</span>'); }
   const qa = o.qa ? o.qa(t) : '';
   return `<li class="it${t.done ? ' done' : ''}${t.priority === 'high' && !t.done ? ' hi' : ''}" data-id="${esc(t.id)}">
     <button type="button" class="ck" data-act="toggle" aria-label="${t.done ? 'رجّعها مفتوحة' : 'تم'}"></button>
@@ -121,13 +121,20 @@ function vToday() {
   return h;
 }
 
+const NKEY = 'mahami.nextView';
+const nextMode = () => { try { return localStorage.getItem(NKEY) === 'cal' ? 'cal' : 'list'; } catch (e) { return 'list'; } };
 function vNext() {
-  const Td = T(), f = flt(), L0 = S.tasks.filter(t => !t.done && keyDate(t) && keyDate(t) > Td), L = L0.filter(t => fltMatch(t, f)), other = L0.length - L.length;
-  if (!L0.length) return fltChips(f) + `<div class="empty"><b>ما فيه شي قادم</b>المهام اللي لها تاريخ بعد اليوم تطلع هنا.</div>`;
-  if (!L.length) return fltChips(f) + fltEmpty(f, other);
+  const Td = T(), f = flt(), mode = nextMode();
+  const top = `<div class="f" style="margin:6px 0 4px">${seg('nextView', [['list', 'قائمة'], ['cal', 'تقويم']], mode)}</div>`;
+  if (mode === 'cal') return top + vMonth(f);
+  const L0 = S.tasks.filter(t => !t.done && keyDate(t) && keyDate(t) > Td), L = L0.filter(t => fltMatch(t, f));
+  const U0 = S.tasks.filter(t => !t.done && !keyDate(t) && !t.waitingOn), U = U0.filter(t => fltMatch(t, f));
+  const other = L0.length + U0.length - L.length - U.length;
+  if (!L0.length && !U0.length) return top + fltChips(f) + `<div class="empty"><b>ما فيه شي قادم</b>المهام اللي لها تاريخ بعد اليوم تطلع هنا.</div>`;
+  if (!L.length && !U.length) return top + fltChips(f) + fltEmpty(f, other);
   const groups = new Map(), later = [];
   for (const t of L) { const k = keyDate(t); if (P.diff(k, Td) <= 14) { if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t); } else later.push(t); }
-  let h = fltChips(f) + fltOther(f, other);
+  let h = top + fltChips(f) + fltOther(f, other);
   for (const k of [...groups.keys()].sort()) {
     const items = groups.get(k).sort((a, b) => (a.time || '99').localeCompare(b.time || '99') || prank(a.priority) - prank(b.priority));
     const n = P.diff(k, Td);
@@ -135,8 +142,43 @@ function vNext() {
     h += `<section><h3>${esc(head)} <span class="n">${esc(hijri(k))}</span></h3>${list(items, { noDate: true, noFup: true })}</section>`;
   }
   if (later.length) h += sec('لاحقاً', later.sort((a, b) => keyDate(a).localeCompare(keyDate(b))));
+  if (U.length) h += sec('بدون موعد', U.sort((a, b) => prank(a.priority) - prank(b.priority) || a.createdAt - b.createdAt));
   return h;
 }
+
+/* التقويم الشهري داخل «القادم». الشهر واليوم المختار في الذاكرة بس */
+let calMonth = null, calSel = null;
+function vMonth(f) {
+  const Td = T();
+  if (!calMonth) { calMonth = Td.slice(0, 7); calSel = Td; }
+  const first = calMonth + '-01', last = P.endOfMonth(first);
+  const g0 = P.addDays(first, -P.dow(first)), g1 = P.addDays(last, 6 - P.dow(last));
+  const M0 = S.tasks.filter(t => !t.done && keyDate(t) && keyDate(t) >= first && keyDate(t) <= last), M = M0.filter(t => fltMatch(t, f));
+  const by = new Map(); M.forEach(t => { const k = keyDate(t); if (!by.has(k)) by.set(k, []); by.get(k).push(t); });
+  const cnt = { in: 0, stale: 0, none: 0 }; M.forEach(t => cnt[calStatus(t)]++);
+  const sum = [[cnt.in, 'في التقويم'], [cnt.stale, 'تحتاج تحديث'], [cnt.none, 'مو مضافة']].filter(([n]) => n).map(([n, l]) => n + ' ' + l).join(' · ');
+  const hy = d => hijri(d, { day: undefined, month: undefined, year: 'numeric' }), hm = d => hijri(d, { day: undefined });
+  const hs = hijri(first, { day: undefined, year: 'numeric' }), he = hijri(last, { day: undefined, year: 'numeric' });
+  const hSub = hs === he ? hs : (hy(first) === hy(last) ? hm(first) + ' – ' + he : hs + ' – ' + he);
+  let cells = '';
+  for (let d = g0; d <= g1; d = P.addDays(d, 1)) {
+    const inM = d >= first && d <= last, day = +d.slice(8);
+    if (!inM) { cells += `<div class="cd out"><span>${day}</span></div>`; continue; }
+    const its = by.get(d) || [];
+    const dots = its.length > 3 ? `<i class="more">+${its.length}</i>` : its.map(t => `<i class="cdot c-${calStatus(t)}"></i>`).join('');
+    cells += `<button type="button" class="cd${d === Td ? ' today' : ''}${d === calSel ? ' sel' : ''}" data-act="calDay" data-day="${d}" aria-label="${esc(longDay(d))}${its.length ? '، ' + its.length : ''}" aria-pressed="${d === calSel}"><span>${day}</span><b>${dots}</b></button>`;
+  }
+  let h = fltChips(f) + fltOther(f, M0.length - M.length) + `<div class="calHead"><div><h3 class="calT">${esc(gfmt(first, { month: 'long', year: 'numeric' }))}</h3><p class="small" style="margin:0">${esc(hSub)}</p></div>
+    <div class="calNav"><button type="button" class="chip" data-act="calPrev" aria-label="الشهر اللي قبل">›</button><button type="button" class="chip" data-act="calToday">اليوم</button><button type="button" class="chip" data-act="calNext" aria-label="الشهر اللي بعد">‹</button></div></div>
+    ${sum ? `<p class="small" style="margin:0 0 6px">هالشهر: ${esc(sum)}</p>` : ''}
+    <div class="calG">${['ح', 'ن', 'ث', 'ر', 'خ', 'ج', 'س'].map(x => `<div class="cw">${x}</div>`).join('')}${cells}</div>`;
+  if (calSel && calSel >= first && calSel <= last) {
+    const items = (by.get(calSel) || []).sort((a, b) => (a.time || '99').localeCompare(b.time || '99') || prank(a.priority) - prank(b.priority));
+    h += `<section><h3>${esc(longDay(calSel))} <span class="n">${esc(hijri(calSel))}</span></h3>${items.length ? list(items, { noDate: true, noFup: true }) : '<p class="small" style="margin:6px 0">ما فيه مهام في هذا اليوم</p>'}</section>`;
+  }
+  return h;
+}
+function calMove(n) { const [y, m] = calMonth.split('-').map(Number), d = new Date(Date.UTC(y, m - 1 + n, 1)); calMonth = d.toISOString().slice(0, 7); render(); }
 
 function vWait() {
   const Td = T(), L = S.tasks.filter(t => !t.done && t.waitingOn).sort((a, b) => (a.followUp || '9999').localeCompare(b.followUp || '9999'));
@@ -271,8 +313,16 @@ $('#view').addEventListener('click', e => {
   if (act === 'hideInstall') { S.settings.installHidden = true; save(); return render(); }
   if (act === 'backup') return exportBackup();
   if (act === 'calReview') return calReview();
+  if (act === 'calPrev' || act === 'calNext') return calMove(act === 'calPrev' ? -1 : 1);
+  if (act === 'calToday') { calMonth = T().slice(0, 7); calSel = T(); return render(); }
+  if (act === 'calDay') { calSel = b.dataset.day; return render(); }
   if (act === 'fltOther') return setFlt(flt() === 'work' ? 'personal' : 'work');
   planAct(act, b, t);
+});
+$('#view').addEventListener('click', e => {
+  const sb = e.target.closest('.seg[data-k="nextView"] button'); if (!sb) return;
+  try { localStorage.setItem(NKEY, sb.dataset.v); } catch (err) {}
+  render();
 });
 $('#view').addEventListener('input', e => { if (e.target.id === 'q') { fQ = e.target.value; $('#allList').innerHTML = allList(); } });
 $('#view').addEventListener('click', e => {
@@ -387,6 +437,11 @@ function renderEd() {
     <div class="row2"><button type="button" class="btn ${t.done ? '' : 'pri'}" data-act="toggle">${t.done ? 'رجّعها مفتوحة' : 'تم ✓'}</button><button type="button" class="btn danger" data-act="del">حذف</button></div>`;
 }
 function calTarget(t) { return t.date ? { date: t.date, time: t.time, fup: false } : (t.waitingOn && t.followUp ? { date: t.followUp, time: t.followUpTime || null, fup: true } : null); }
+function calStatus(t) {
+  const c = calTarget(t), x = t.calSent;
+  if (x) return c && x.date === c.date && (x.time || null) === (c.time || null) ? 'in' : 'stale';
+  return t.cal === true ? 'in' : 'none';
+}
 function calBox(t) {
   const c = calTarget(t);
   if (c && framed) return `<div class="box"><h4>التقويم</h4><p style="margin:0">زر «أضف للتقويم» يشتغل بعد ما تثبّت التطبيق على جوالك. هذي معاينة بس.</p></div>`;
@@ -396,7 +451,7 @@ function calBox(t) {
   const def = c.time ? (t.kind === 'appt' ? '15' : '0') : 'day';
   const tk = c.fup ? 'followUpTime' : 'time';
   return `<div class="box"><h4>${c.fup ? 'تذكير المتابعة في التقويم' : 'التقويم'}</h4>
-    <p>${t.cal ? 'أضفتها للتقويم قبل. إذا غيّرت الموعد، أضفها مرة ثانية واحذف القديمة من التقويم.' : (c.fup ? `ينضاف تذكير يوم ${esc(rel(c.date))} تتابع فيه مع ${esc(t.waitingOn)}.` : 'أضفها لتقويم الآيفون عشان ينبهك في وقتها.')}</p>
+    <p>${calStatus(t) === 'stale' ? `تغيّر موعدها بعد ما أضفتها (كانت: ${esc(longDay(t.calSent.date))}${t.calSent.time ? ' ' + t12(t.calSent.time) : ''}). اضغط «أضف للتقويم» عشان تحدّثها.` : t.cal ? 'أضفتها للتقويم قبل. إذا غيّرت الموعد، أضفها مرة ثانية واحذف القديمة من التقويم.' : (c.fup ? `ينضاف تذكير يوم ${esc(rel(c.date))} تتابع فيه مع ${esc(t.waitingOn)}.` : 'أضفها لتقويم الآيفون عشان ينبهك في وقتها.')}</p>
     <div class="f">${seg('calMode', [['allday', 'كامل اليوم'], ['timed', 'بوقت']], c.time ? 'timed' : 'allday')}</div>
     ${c.time ? (() => { const tf = `<div class="f"><label for="calT">الوقت</label><input type="time" class="in" id="calT" data-k="${tk}" value="${c.time}"></div>`;
       return c.fup ? tf : `<div class="two">${tf}<div class="f"><label for="calDur">المدة</label><select class="in" id="calDur" data-k="dur">${durs.map(([v, l]) => `<option value="${v}"${(t.dur || 60) === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div></div>`; })() : ''}
@@ -493,7 +548,7 @@ function addToCal(t, alert, viaShare) {
   if (c.time) trigger = alert === '0' ? 'PT0S' : '-PT' + (+alert || 15) + 'M';
   else { const r = remParts(); trigger = alert === 'before' ? '-PT' + (1440 - r.min) + 'M' : 'PT' + r.h + 'H' + r.m + 'M'; }
   const ics = buildICS(calEvent(t, c, trigger));
-  upd(t, { cal: true }); renderEd(); render();
+  upd(t, { cal: true, calSent: { date: c.date, time: c.time || null } }); renderEd(); render();
   if (viaShare) shareICS(ics, 'mahami-' + t.id); else openICS(ics, 'mahami-' + t.id);
   toast('اضغط «إضافة» في نافذة التقويم');
 }
@@ -703,7 +758,7 @@ function planApprove() {
     const t = f.t, d = f.a >= 1440 ? P.addDays(p.date, 1) : p.date, tm = hmOf(f.a);
     if (f.fup) upd(t, { followUp: d, followUpTime: tm, cal: toCal });
     else upd(t, { date: d, time: tm, dur: f.dur, cal: toCal });
-    if (toCal) evs.push(calEvent(t, calTarget(t), t.kind === 'appt' ? '-PT15M' : 'PT0S'));
+    if (toCal) { const c = calTarget(t); evs.push(calEvent(t, c, t.kind === 'appt' ? '-PT15M' : 'PT0S')); upd(t, { calSent: { date: c.date, time: c.time || null } }); }
   });
   const n = R.placed.length;
   if (toCal) {
@@ -877,6 +932,44 @@ if (!framed && window.MahamiSync && window.fetch) {
     },
     onStatus: () => { if (Sync) refreshSyncBox(); }
   });
+}
+/* ---------- السحب للتحديث (التطبيق المثبّت بس) ---------- */
+async function pullRefresh() {
+  let ok = true;
+  if (Sync && Sync.status().signedIn) {
+    const run = (async () => { await Sync.sync(); while (Sync.status().syncing) await new Promise(r => setTimeout(r, 200)); return !Sync.status().err; })();
+    ok = await Promise.race([run, new Promise(r => setTimeout(() => r(false), 10000))]);
+  }
+  render(); toast(ok ? 'تحدّث ✓' : 'ما قدرت أزامن، جرّب بعدين');
+}
+if (standalone) {
+  const ptr = document.createElement('div'); ptr.id = 'ptr'; ptr.setAttribute('role', 'status'); document.body.appendChild(ptr);
+  let y0 = null, dy = 0, busy = false;
+  const setP = txt => { ptr.textContent = txt; ptr.classList.toggle('on', !!txt); };
+  const reset = () => { y0 = null; dy = 0; setP(''); };
+  document.addEventListener('touchstart', e => {
+    y0 = null; dy = 0;
+    if (busy || e.touches.length !== 1 || window.scrollY !== 0) return;
+    if ([...document.querySelectorAll('.sheet')].some(x => !x.hidden)) return;
+    if (e.target.closest && e.target.closest('input, textarea, select, .tabs')) return;
+    y0 = e.touches[0].clientY;
+  }, { passive: true });
+  document.addEventListener('touchmove', e => {
+    if (y0 == null) return;
+    dy = e.touches[0].clientY - y0;
+    if (dy < 0 || window.scrollY !== 0) return reset();
+    if (dy < 8) return;
+    e.preventDefault();
+    setP(dy > 70 ? 'اترك للتحديث' : 'اسحب للتحديث');
+  }, { passive: false });
+  document.addEventListener('touchcancel', reset, { passive: true });
+  document.addEventListener('touchend', () => {
+    if (y0 == null) return;
+    const go = dy > 70; y0 = null; dy = 0;
+    if (!go) return setP('');
+    busy = true; setP('جاري التحديث…');
+    pullRefresh().finally(() => { busy = false; setP(''); });
+  }, { passive: true });
 }
 render();
 if (Sync) Sync.start();
