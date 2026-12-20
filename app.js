@@ -11,14 +11,19 @@ const prank = p => p === 'high' ? 0 : p === 'med' ? 1 : 2;
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 /* ---------- التخزين ---------- */
+let Sync = null;
 function load() { try { const s = localStorage.getItem(KEY); if (s) return JSON.parse(s); } catch (e) {} return null; }
 const S = load() || { v: 1, tasks: [] };
 if (!Array.isArray(S.tasks)) S.tasks = [];
+if (!S.deleted || typeof S.deleted !== 'object') S.deleted = {};
+S.settingsAt = Number(S.settingsAt) || 0;
 S.settings = Object.assign({ remTime: '07:30', reviewTime: '13:00', lastCat: 'عمل', lastBackup: null, installHidden: false, workWords: '' }, S.settings || {});
-function save() {
+function saveLocal() {
   try { localStorage.setItem(KEY, JSON.stringify(S)); }
   catch (e) { toast('ما قدرت أحفظ على الجهاز. تأكد إن «التصفح الخاص» مقفل.'); }
 }
+function save() { saveLocal(); if (Sync) Sync.schedule(); }
+function setSetting(k, v) { S.settings[k] = v; S.settingsAt = Date.now(); save(); }
 try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
 const get = id => S.tasks.find(t => t.id === id);
 const workWords = () => String(S.settings.workWords || '').split(/[،,؛;\n]+/).map(w => P.normalize(w.trim()).n.replace(/\s+/g, ' ')).filter(w => w.length > 1);
@@ -194,10 +199,10 @@ function toggle(t) {
 }
 function del(t) {
   const i = S.tasks.indexOf(t); if (i < 0) return;
-  S.tasks.splice(i, 1); save();
+  S.tasks.splice(i, 1); S.deleted[t.id] = Date.now(); save();
   if (edId === t.id) { edId = null; hide('#edSheet'); }
   render();
-  toast('انحذفت: ' + t.title.slice(0, 28), 'تراجع', () => { S.tasks.splice(Math.min(i, S.tasks.length), 0, t); save(); render(); });
+  toast('انحذفت: ' + t.title.slice(0, 28), 'تراجع', () => { delete S.deleted[t.id]; t.updatedAt = Date.now(); S.tasks.splice(Math.min(i, S.tasks.length), 0, t); save(); render(); });
 }
 function nudged(t) { t.followUp = P.addWork(T(), 2); t.nudges = (t.nudges || 0) + 1; t.updatedAt = Date.now(); save(); render(); toast('المتابعة الجاية ' + rel(t.followUp)); }
 
@@ -320,7 +325,7 @@ $('#addSave').addEventListener('click', () => {
       done: false, doneAt: null, createdAt: now + i, updatedAt: now, cal: false, nudges: 0 };
     S.tasks.push(t); added.push(t);
   });
-  if (items.length === 1 && addOv.cat) S.settings.lastCat = addOv.cat;
+  if (items.length === 1 && addOv.cat) { S.settings.lastCat = addOv.cat; S.settingsAt = Date.now(); }
   save(); hide('#addSheet'); render();
   const t = added[0];
   if (added.length === 1) toast('انحفظت ✓', (t.date || t.followUp) ? 'أضف للتقويم' : null, (t.date || t.followUp) ? () => openEd(t.id) : null);
@@ -370,7 +375,7 @@ const upd = (t, o) => { Object.assign(t, o, { updatedAt: Date.now() }); save(); 
 $('#edBody').addEventListener('click', e => {
   const t = get(edId); if (!t) return;
   const sb = e.target.closest('.seg button');
-  if (sb) { const k = sb.parentElement.dataset.k; upd(t, { [k]: sb.dataset.v }); if (k === 'cat') { S.settings.lastCat = sb.dataset.v; save(); } render(); return; }
+  if (sb) { const k = sb.parentElement.dataset.k; upd(t, { [k]: sb.dataset.v }); if (k === 'cat') { setSetting('lastCat', sb.dataset.v); } render(); return; }
   const b = e.target.closest('[data-act]'); if (!b) return;
   const act = b.dataset.act;
   if (act === 'toggle') { toggle(t); hide('#edSheet'); edId = null; return; }
@@ -455,26 +460,67 @@ function renderSet() {
     <div class="f"><label for="sRev">وقت مراجعة الخميس</label><input type="time" class="in" id="sRev" data-s="reviewTime" value="${s.reviewTime}"></div>
     <button type="button" class="btn full" data-act="calReview" style="margin-bottom:16px"${framed ? ' hidden' : ''}>أضف مراجعة الخميس للتقويم</button>
     <div class="f"><label for="sWW">كلمات تخص شغلك</label><input class="in" id="sWW" data-s="workWords" value="${esc(s.workWords || '')}" placeholder="مثلاً: اسم جهتك، شركات تتعامل معها"></div>
-    <p class="small" style="margin:-8px 0 14px">افصل بينها بفاصلة. المهمة اللي فيها وحدة منها تتصنف «عمل». تنحفظ في جوالك بس.</p>
+    <p class="small" style="margin:-8px 0 14px">افصل بينها بفاصلة. المهمة اللي فيها وحدة منها تتصنف «عمل». تتزامن مع حسابك إذا دخلت.</p>
     <div class="f"><span class="lb">المجال لما ما أعرف أصنّف</span>${seg('lastCat', CATS.map(c => [c, c]), s.lastCat)}</div>
-    <div class="box"><h4>النسخة الاحتياطية</h4><p>مهامك محفوظة في هذا الجوال بس. إذا حذفت التطبيق أو مسحت بيانات Safari تروح، فصدّر نسخة كل فترة واحفظها في «الملفات» أو iCloud. آخر نسخة: ${esc(lb)}.</p>
+    ${framed || !Sync ? '' : `<div class="box" id="syncBox">${syncBoxHTML()}</div>`}
+    <div class="box"><h4>النسخة الاحتياطية</h4><p>${Sync && Sync.status().signedIn ? 'مهامك تتزامن مع حسابك، وهذي النسخة احتياط إضافي.' : 'مهامك محفوظة في هذا الجوال بس.'} إذا حذفت التطبيق أو مسحت بيانات Safari تروح، فصدّر نسخة كل فترة واحفظها في «الملفات» أو iCloud. آخر نسخة: ${esc(lb)}.</p>
       ${framed ? '<p style="margin:0">التصدير والاستيراد يشتغلون بعد تثبيت التطبيق.</p>' : ''}<div class="row2"${framed ? ' hidden' : ''}><button type="button" class="btn pri" data-act="export">صدّر نسخة</button><label class="btn" style="display:grid;place-items:center;cursor:pointer">استورد نسخة<input type="file" id="impIn" accept="application/json,.json" hidden></label></div></div>
     <div class="box"><h4>التثبيت على الآيفون</h4><p style="margin:0">افتح رابط التطبيق في Safari، اضغط زر المشاركة، ثم «إضافة إلى الشاشة الرئيسية».</p></div>
     <button type="button" class="btn danger full" data-act="wipe">حذف كل المهام</button>
-    <p class="small" style="text-align:center;margin-top:14px">مهامي 1.0 · ${S.tasks.length} مهمة محفوظة على جهازك</p>`;
+    <p class="small" style="text-align:center;margin-top:14px">مهامي 1.1 · ${S.tasks.length} مهمة</p>`;
 }
 $('#setBody').addEventListener('change', e => {
   if (e.target.id === 'impIn') return importBackup(e.target.files && e.target.files[0]);
-  const k = e.target.dataset.s; if (k === 'workWords') { S.settings.workWords = e.target.value.trim(); save(); toast('انحفظت الكلمات'); return; }
-  if (k && /^\d{2}:\d{2}$/.test(e.target.value)) { S.settings[k] = e.target.value; save(); render(); }
+  const k = e.target.dataset.s; if (k === 'workWords') { setSetting('workWords', e.target.value.trim()); toast('انحفظت الكلمات'); return; }
+  if (k && /^\d{2}:\d{2}$/.test(e.target.value)) { setSetting(k, e.target.value); render(); }
 });
 $('#setBody').addEventListener('click', e => {
-  const sb = e.target.closest('.seg button'); if (sb) { S.settings.lastCat = sb.dataset.v; save(); renderSet(); return; }
-  const b = e.target.closest('[data-act]'); if (!b) return;
+  const sb = e.target.closest('.seg button'); if (sb) { setSetting('lastCat', sb.dataset.v); renderSet(); return; }
+  const b = e.target.closest('[data-act]'); if (!b || b.closest('#syncBox')) return;
   if (b.dataset.act === 'export') exportBackup();
   if (b.dataset.act === 'calReview') calReview();
-  if (b.dataset.act === 'wipe') confirmBox(`تحذف كل المهام (${S.tasks.length})؟ ما ينفع التراجع إلا من نسخة احتياطية.`, 'احذف الكل').then(ok => { if (ok) { S.tasks = []; save(); renderSet(); render(); toast('انحذفت كل المهام'); } });
+  if (b.dataset.act === 'wipe') confirmBox(`تحذف كل المهام (${S.tasks.length})؟${Sync && Sync.status().signedIn ? ' بتنحذف من كل أجهزتك.' : ''} ما ينفع التراجع إلا من نسخة احتياطية.`, 'احذف الكل').then(ok => { if (ok) { const now = Date.now(); S.tasks.forEach(t => { S.deleted[t.id] = now; }); S.tasks = []; save(); renderSet(); render(); toast('انحذفت كل المهام'); } });
 });
+/* ---------- المزامنة ---------- */
+const SYNC_ERR = { NET: 'ما فيه اتصال، بنعيد المحاولة تلقائي', AUTH: 'انتهت الجلسة، ادخل من جديد', RULES: 'قواعد Firestore ما تسمح، راجع الإعداد', SERVER: 'مشكلة عند الخدمة، بنعيد المحاولة', CONFLICT: 'تعارض مؤقت، بنعيد المحاولة' };
+function syncWhen(st) {
+  if (st.syncing) return 'جاري المزامنة…';
+  if (st.err) return SYNC_ERR[st.err] || 'تعذرت المزامنة';
+  if (st.last) return 'آخر مزامنة ' + t12(new Date(st.last).toLocaleTimeString('en-GB', { timeZone: 'Asia/Riyadh', hour: '2-digit', minute: '2-digit' }));
+  return 'لسا ما تمت';
+}
+function syncBoxHTML() {
+  const st = Sync.status();
+  if (!st.signedIn) return `<h4>المزامنة بين الأجهزة</h4><p>ادخل بحسابك عشان تتزامن مهامك بين الجوال والكمبيوتر. مهامك الحالية تنرفع للحساب أول مرة.</p>
+    ${st.err === 'AUTH' ? '<p class="small" style="color:var(--bad,#c0392b)">انتهت الجلسة، ادخل من جديد.</p>' : ''}
+    <div class="f"><label for="sEm">الإيميل</label><input class="in" id="sEm" type="email" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" dir="ltr"></div>
+    <div class="f"><label for="sPw">كلمة المرور</label><input class="in" id="sPw" type="password" autocomplete="current-password" dir="ltr"></div>
+    <p class="small" id="syncMsg" style="margin:0 0 8px;min-height:1.2em"></p>
+    <button type="button" class="btn pri full" data-act="syncIn">ادخل</button>`;
+  return `<h4>المزامنة بين الأجهزة</h4><p dir="auto" style="margin:0 0 4px">مسجّل بحساب <b dir="ltr">${esc(st.email)}</b></p><p class="small" id="syncWhen" style="margin:0 0 10px">${esc(syncWhen(st))}</p>
+    <div class="row2"><button type="button" class="btn pri" data-act="syncNow">زامن الحين</button><button type="button" class="btn" data-act="syncOut">اطلع</button></div>`;
+}
+function refreshSyncBox() {
+  if ($('#setSheet').hidden) return;
+  const st = Sync.status(), el = $('#syncWhen');
+  if (st.signedIn && el) el.textContent = syncWhen(st);
+  else if (!st.signedIn && !$('#syncBox [data-act="syncIn"]')) renderSet();
+}
+async function doSyncIn() {
+  const em = $('#sEm').value.trim(), pw = $('#sPw').value, msg = $('#syncMsg'), btn = $('#syncBox [data-act="syncIn"]');
+  if (!em || !pw) { msg.textContent = 'اكتب الإيميل وكلمة المرور'; return; }
+  btn.disabled = true; msg.textContent = 'جاري الدخول…';
+  try { await Sync.signIn(em, pw); } catch (e) { btn.disabled = false; msg.textContent = e.code === 'NET' ? 'ما فيه اتصال بالإنترنت' : e.message; return; }
+  renderSet(); toast('دخلت ✓ جاري المزامنة'); Sync.sync();
+}
+$('#setBody').addEventListener('click', e => {
+  const b = e.target.closest('#syncBox [data-act]'); if (!b) return;
+  if (b.dataset.act === 'syncIn') doSyncIn();
+  if (b.dataset.act === 'syncNow') { Sync.sync(); toast('جاري المزامنة…'); }
+  if (b.dataset.act === 'syncOut') confirmBox('تطلع من الحساب؟ مهامك تبقى على هذا الجهاز، لكن ما تتزامن لين تدخل من جديد.', 'اطلع').then(ok => { if (ok) { Sync.signOut(); renderSet(); toast('طلعت من الحساب'); } });
+});
+$('#setBody').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'sPw') { e.preventDefault(); doSyncIn(); } });
+
 async function exportBackup() {
   const data = JSON.stringify({ app: 'mahami', v: 1, exportedAt: new Date().toISOString(), tasks: S.tasks, settings: S.settings }, null, 1);
   const name = 'mahami-backup-' + T() + '.json';
@@ -508,7 +554,19 @@ function importBackup(file) {
 }
 
 /* ---------- التشغيل ---------- */
+if (!framed && window.MahamiSync && window.fetch) {
+  Sync = window.MahamiSync.create({
+    getState: () => ({ tasks: S.tasks, deleted: S.deleted, settings: S.settings, settingsAt: S.settingsAt }),
+    applyState: m => {
+      S.tasks = m.tasks; S.deleted = m.deleted; S.settingsAt = m.settingsAt;
+      Object.assign(S.settings, m.settings);
+      saveLocal(); render(); if (!$('#setSheet').hidden && !$('#syncBox [data-act="syncIn"]')) renderSet();
+    },
+    onStatus: () => { if (Sync) refreshSyncBox(); }
+  });
+}
 render();
+if (Sync) Sync.start();
 let lastDay = T();
 const tick = () => { if (T() !== lastDay && [...document.querySelectorAll('.sheet')].every(s => s.hidden)) { lastDay = T(); render(); } };
 setInterval(tick, 60000);

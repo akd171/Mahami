@@ -1,6 +1,6 @@
 /* مهامي — يشغّل التطبيق بدون نت، ويحوّل روابط /cal/*.ics لملفات تقويم */
-const V = 'mahami-v1';
-const ASSETS = ['./', 'index.html', 'styles.css', 'app.js', 'parse.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
+const V = 'mahami-v2';
+const ASSETS = ['./', 'index.html', 'styles.css', 'app.js', 'parse.js', 'sync.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(V).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
