@@ -126,7 +126,7 @@ const nextMode = () => { try { return localStorage.getItem(NKEY) === 'cal' ? 'ca
 function vNext() {
   const Td = T(), f = flt(), mode = nextMode();
   const top = `<div class="f" style="margin:6px 0 4px">${seg('nextView', [['list', 'قائمة'], ['cal', 'تقويم']], mode)}</div>`;
-  if (mode === 'cal') return top + vMonth(f);
+  if (mode === 'cal') { const cv = calView(); return top + `<div class="f" style="margin:6px 0 4px">${seg('calView', [['month', 'شهري'], ['week', 'أسبوعي']], cv)}</div>` + (cv === 'week' ? vWeek(f) : vMonth(f)); }
   const L0 = S.tasks.filter(t => !t.done && keyDate(t) && keyDate(t) > Td), L = L0.filter(t => fltMatch(t, f));
   const U0 = S.tasks.filter(t => !t.done && !keyDate(t) && !t.waitingOn), U = U0.filter(t => fltMatch(t, f));
   const other = L0.length + U0.length - L.length - U.length;
@@ -148,37 +148,56 @@ function vNext() {
 
 /* التقويم الشهري داخل «القادم». الشهر واليوم المختار في الذاكرة بس */
 let calMonth = null, calSel = null;
+const CVKEY = 'mahami.calView';
+const calView = () => { try { return localStorage.getItem(CVKEY) === 'week' ? 'week' : 'month'; } catch (e) { return 'month'; } };
+const calDots = its => its.length > 3 ? `<i class="more">+${its.length}</i>` : its.map(t => `<i class="cdot c-${calStatus(t)}"></i>`).join('');
+const calCell = (d, its, Td) => `<button type="button" class="cd${d === Td ? ' today' : ''}${d === calSel ? ' sel' : ''}" data-act="calDay" data-day="${d}" aria-label="${esc(longDay(d))}${its.length ? '، ' + its.length : ''}" aria-pressed="${d === calSel}"><span>${+d.slice(8)}</span><b>${calDots(its)}</b></button>`;
+const calWds = ['ح', 'ن', 'ث', 'ر', 'خ', 'ج', 'س'].map(x => `<div class="cw">${x}</div>`).join('');
+/* مهام الفترة: M0 كلها، M بعد الفلتر، by مجمّعة حسب اليوم، sum سطر الملخص */
+function calRange(from, to, f) {
+  const M0 = S.tasks.filter(t => !t.done && keyDate(t) && keyDate(t) >= from && keyDate(t) <= to), M = M0.filter(t => fltMatch(t, f));
+  const by = new Map(); M.forEach(t => { const k = keyDate(t); if (!by.has(k)) by.set(k, []); by.get(k).push(t); });
+  const cnt = { in: 0, stale: 0, none: 0 }; M.forEach(t => cnt[calStatus(t)]++);
+  const sum = [[cnt.in, 'في التقويم'], [cnt.stale, 'تحتاج تحديث'], [cnt.none, 'مو مضافة']].filter(([n]) => n).map(([n, l]) => n + ' ' + l).join(' · ');
+  return { M0, M, by, sum };
+}
+function calHijri(first, last) {
+  const hy = d => hijri(d, { day: undefined, month: undefined, year: 'numeric' }), hm = d => hijri(d, { day: undefined });
+  const hs = hijri(first, { day: undefined, year: 'numeric' }), he = hijri(last, { day: undefined, year: 'numeric' });
+  return hs === he ? hs : (hy(first) === hy(last) ? hm(first) + ' – ' + he : hs + ' – ' + he);
+}
+const calHead = (title, sub, unit) => `<div class="calHead"><div><h3 class="calT">${esc(title)}</h3><p class="small" style="margin:0">${esc(sub)}</p></div>
+    <div class="calNav"><button type="button" class="chip" data-act="calPrev" aria-label="${unit} اللي قبل">›</button><button type="button" class="chip" data-act="calToday">اليوم</button><button type="button" class="chip" data-act="calNext" aria-label="${unit} اللي بعد">‹</button></div></div>`;
+const calDaySec = (d, items, id) => `<section${id ? ` id="${id}" class="wkDay"` : ''}><h3>${esc(longDay(d))} <span class="n">${esc(hijri(d))}</span></h3>${items.length ? list(items.slice().sort((a, b) => (a.time || '99').localeCompare(b.time || '99') || prank(a.priority) - prank(b.priority)), { noDate: true, noFup: true }) : '<p class="small" style="margin:6px 0">ما فيه مهام في هذا اليوم</p>'}</section>`;
 function vMonth(f) {
   const Td = T();
   if (!calMonth) { calMonth = Td.slice(0, 7); calSel = Td; }
   const first = calMonth + '-01', last = P.endOfMonth(first);
   const g0 = P.addDays(first, -P.dow(first)), g1 = P.addDays(last, 6 - P.dow(last));
-  const M0 = S.tasks.filter(t => !t.done && keyDate(t) && keyDate(t) >= first && keyDate(t) <= last), M = M0.filter(t => fltMatch(t, f));
-  const by = new Map(); M.forEach(t => { const k = keyDate(t); if (!by.has(k)) by.set(k, []); by.get(k).push(t); });
-  const cnt = { in: 0, stale: 0, none: 0 }; M.forEach(t => cnt[calStatus(t)]++);
-  const sum = [[cnt.in, 'في التقويم'], [cnt.stale, 'تحتاج تحديث'], [cnt.none, 'مو مضافة']].filter(([n]) => n).map(([n, l]) => n + ' ' + l).join(' · ');
-  const hy = d => hijri(d, { day: undefined, month: undefined, year: 'numeric' }), hm = d => hijri(d, { day: undefined });
-  const hs = hijri(first, { day: undefined, year: 'numeric' }), he = hijri(last, { day: undefined, year: 'numeric' });
-  const hSub = hs === he ? hs : (hy(first) === hy(last) ? hm(first) + ' – ' + he : hs + ' – ' + he);
+  const { M0, M, by, sum } = calRange(first, last, f);
   let cells = '';
-  for (let d = g0; d <= g1; d = P.addDays(d, 1)) {
-    const inM = d >= first && d <= last, day = +d.slice(8);
-    if (!inM) { cells += `<div class="cd out"><span>${day}</span></div>`; continue; }
-    const its = by.get(d) || [];
-    const dots = its.length > 3 ? `<i class="more">+${its.length}</i>` : its.map(t => `<i class="cdot c-${calStatus(t)}"></i>`).join('');
-    cells += `<button type="button" class="cd${d === Td ? ' today' : ''}${d === calSel ? ' sel' : ''}" data-act="calDay" data-day="${d}" aria-label="${esc(longDay(d))}${its.length ? '، ' + its.length : ''}" aria-pressed="${d === calSel}"><span>${day}</span><b>${dots}</b></button>`;
-  }
-  let h = fltChips(f) + fltOther(f, M0.length - M.length) + `<div class="calHead"><div><h3 class="calT">${esc(gfmt(first, { month: 'long', year: 'numeric' }))}</h3><p class="small" style="margin:0">${esc(hSub)}</p></div>
-    <div class="calNav"><button type="button" class="chip" data-act="calPrev" aria-label="الشهر اللي قبل">›</button><button type="button" class="chip" data-act="calToday">اليوم</button><button type="button" class="chip" data-act="calNext" aria-label="الشهر اللي بعد">‹</button></div></div>
-    ${sum ? `<p class="small" style="margin:0 0 6px">هالشهر: ${esc(sum)}</p>` : ''}
-    <div class="calG">${['ح', 'ن', 'ث', 'ر', 'خ', 'ج', 'س'].map(x => `<div class="cw">${x}</div>`).join('')}${cells}</div>`;
-  if (calSel && calSel >= first && calSel <= last) {
-    const items = (by.get(calSel) || []).sort((a, b) => (a.time || '99').localeCompare(b.time || '99') || prank(a.priority) - prank(b.priority));
-    h += `<section><h3>${esc(longDay(calSel))} <span class="n">${esc(hijri(calSel))}</span></h3>${items.length ? list(items, { noDate: true, noFup: true }) : '<p class="small" style="margin:6px 0">ما فيه مهام في هذا اليوم</p>'}</section>`;
-  }
+  for (let d = g0; d <= g1; d = P.addDays(d, 1)) cells += d >= first && d <= last ? calCell(d, by.get(d) || [], Td) : `<div class="cd out"><span>${+d.slice(8)}</span></div>`;
+  let h = fltChips(f) + fltOther(f, M0.length - M.length) + calHead(gfmt(first, { month: 'long', year: 'numeric' }), calHijri(first, last), 'الشهر') +
+    (sum ? `<p class="small" style="margin:0 0 6px">هالشهر: ${esc(sum)}</p>` : '') + `<div class="calG">${calWds}${cells}</div>`;
+  if (calSel && calSel >= first && calSel <= last) h += calDaySec(calSel, by.get(calSel) || []);
   return h;
 }
-function calMove(n) { const [y, m] = calMonth.split('-').map(Number), d = new Date(Date.UTC(y, m - 1 + n, 1)); calMonth = d.toISOString().slice(0, 7); render(); }
+/* العرض الأسبوعي: أسبوع اليوم المختار (الأحد – السبت)، وتحته مهام كل يوم */
+function vWeek(f) {
+  const Td = T();
+  if (!calMonth) { calMonth = Td.slice(0, 7); calSel = Td; }
+  const ws = P.addDays(calSel, -P.dow(calSel)), ds = [0, 1, 2, 3, 4, 5, 6].map(i => P.addDays(ws, i)), we = ds[6];
+  const { M0, M, by, sum } = calRange(ws, we, f);
+  const full = { day: 'numeric', month: 'long', year: 'numeric' };
+  const from = ws.slice(0, 7) === we.slice(0, 7) ? String(+ws.slice(8)) : gfmt(ws, ws.slice(0, 4) === we.slice(0, 4) ? { day: 'numeric', month: 'long' } : full);
+  return fltChips(f) + fltOther(f, M0.length - M.length) + calHead(from + ' – ' + gfmt(we, full), calHijri(ws, we), 'الأسبوع') +
+    (sum ? `<p class="small" style="margin:0 0 6px">هالأسبوع: ${esc(sum)}</p>` : '') +
+    `<div class="calG">${calWds}${ds.map(d => calCell(d, by.get(d) || [], Td)).join('')}</div>` + ds.map(d => calDaySec(d, by.get(d) || [], 'wk-' + d)).join('');
+}
+function calMove(n) {
+  if (calView() === 'week') { calSel = P.addDays(calSel, 7 * n); calMonth = calSel.slice(0, 7); return render(); }
+  const [y, m] = calMonth.split('-').map(Number), d = new Date(Date.UTC(y, m - 1 + n, 1)); calMonth = d.toISOString().slice(0, 7); render();
+}
 
 function vWait() {
   const Td = T(), L = S.tasks.filter(t => !t.done && t.waitingOn).sort((a, b) => (a.followUp || '9999').localeCompare(b.followUp || '9999'));
@@ -238,7 +257,7 @@ const VIEWS = { today: vToday, next: vNext, wait: vWait, all: vAll, review: vRev
 const TITLES = { today: 'اليوم', next: 'القادم', wait: 'بانتظار', all: 'الكل', review: 'المراجعة', plan: 'خطة اليوم' };
 let tab = location.hash.slice(1); if (!VIEWS[tab]) tab = 'today';
 
-function render() {
+function render(keepEd) {
   const Td = T();
   $('#h').textContent = TITLES[tab];
   $('#sub').textContent = tab === 'today' ? `${longDay(Td)} · ${hijri(Td, { year: 'numeric' })}` :
@@ -251,7 +270,7 @@ function render() {
   const d1 = $('#dotToday'), d2 = $('#dotWait');
   d1.textContent = nT; d1.classList.toggle('on', nT > 0);
   d2.textContent = nW; d2.classList.toggle('on', nW > 0);
-  if (edId && !$('#edSheet').hidden) renderEd();
+  if (edId && keepEd !== true && !$('#edSheet').hidden) renderEd();
 }
 function go(t) { tab = t; try { history.replaceState(null, '', '#' + t); } catch (e) {} render(); window.scrollTo(0, 0); }
 document.querySelector('.tabs').addEventListener('click', e => { const b = e.target.closest('button[data-tab]'); if (b) go(b.dataset.tab); });
@@ -315,13 +334,19 @@ $('#view').addEventListener('click', e => {
   if (act === 'calReview') return calReview();
   if (act === 'calPrev' || act === 'calNext') return calMove(act === 'calPrev' ? -1 : 1);
   if (act === 'calToday') { calMonth = T().slice(0, 7); calSel = T(); return render(); }
-  if (act === 'calDay') { calSel = b.dataset.day; return render(); }
+  if (act === 'calDay') { calSel = b.dataset.day; render(); const w = $('#wk-' + calSel); if (w) w.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
   if (act === 'fltOther') return setFlt(flt() === 'work' ? 'personal' : 'work');
   planAct(act, b, t);
 });
 $('#view').addEventListener('click', e => {
   const sb = e.target.closest('.seg[data-k="nextView"] button'); if (!sb) return;
   try { localStorage.setItem(NKEY, sb.dataset.v); } catch (err) {}
+  render();
+});
+$('#view').addEventListener('click', e => {
+  const sb = e.target.closest('.seg[data-k="calView"] button'); if (!sb) return;
+  if (sb.dataset.v === 'week') { if (calSel.slice(0, 7) !== calMonth) calSel = calMonth + '-01'; } else calMonth = calSel.slice(0, 7);
+  try { localStorage.setItem(CVKEY, sb.dataset.v); } catch (err) {}
   render();
 });
 $('#view').addEventListener('input', e => { if (e.target.id === 'q') { fQ = e.target.value; $('#allList').innerHTML = allList(); } });
@@ -341,6 +366,28 @@ document.querySelectorAll('.sheet').forEach(sh => sh.addEventListener('click', e
 }));
 document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; const open = [...document.querySelectorAll('.sheet')].filter(s => !s.hidden).pop(); if (open && open.id !== 'cfm') { hide('#' + open.id); if (open.id === 'edSheet') edId = null; } });
 
+/* لما يطلع الكيبورد: نافذة المهمة تاخذ المساحة اللي فوقه بس، والخانة اللي تكتب فيها تطلع فوق */
+const vv = window.visualViewport;
+let kbOn = false;
+const typing = () => { const a = document.activeElement; return a && a.matches && a.matches('#addSheet textarea, #addSheet input:not([type="time"]), #edSheet textarea, #edSheet input:not([type="time"])') ? a : null; };
+function fieldUp() {
+  const a = typing(); if (!kbOn || !a) return;
+  const p = a.closest('.panel'), box = a.closest('.f') || a;
+  p.scrollTop += box.getBoundingClientRect().top - p.querySelector('.bar').getBoundingClientRect().bottom - 8;
+}
+function fitKb() {
+  const on = !!typing() && vv.scale < 1.05 && document.documentElement.clientHeight - vv.height > 120, r = document.documentElement, was = kbOn, h = r.style.getPropertyValue('--vh');
+  kbOn = on; r.classList.toggle('kb', on);
+  if (!on) return;
+  r.style.setProperty('--vt', vv.offsetTop + 'px'); r.style.setProperty('--vh', vv.height + 'px');
+  if (!was || h !== vv.height + 'px') fieldUp();
+}
+if (vv) {
+  vv.addEventListener('resize', fitKb); vv.addEventListener('scroll', fitKb);
+  document.addEventListener('focusin', () => { fitKb(); fieldUp(); });
+  document.addEventListener('focusout', () => setTimeout(fitKb, 60));
+}
+
 function confirmBox(text, yes) {
   return new Promise(res => {
     $('#cfmT').textContent = text; $('#cfmYes').textContent = yes || 'نعم'; show('#cfm');
@@ -356,6 +403,31 @@ function toast(text, label, fn, ms) {
 }
 $('#toastA').addEventListener('click', () => { const f = toastFn; toastFn = null; $('#toast').classList.remove('show'); if (f) f(); });
 
+/* ---------- اختيار التاريخ ----------
+   بدل نافذة التاريخ حقت الآيفون: هي تعبّي تاريخ اليوم من نفسها أول ما تنفتح، وما تخلّيك تمسح التاريخ */
+let dpId = null, dpMonth = null;
+const dpText = d => gfmt(d, Object.assign({ day: 'numeric', month: 'long' }, d.slice(0, 4) === T().slice(0, 4) ? {} : { year: 'numeric' }));
+const dpField = (id, k, v) => `<div class="dpF"><button type="button" class="in dpB${v ? '' : ' none'}" id="${id}" data-dp="open" data-k="${k}" data-val="${esc(v || '')}" aria-expanded="${dpId === id}">${v ? esc(dpText(v)) : 'بدون تاريخ'}</button>${v ? `<button type="button" class="dpX" data-dp="clear" data-k="${k}" aria-label="شيل التاريخ">×</button>` : ''}</div>`;
+function dpCal(id, k, v) {
+  if (dpId !== id) return '';
+  const Td = T(), first = dpMonth + '-01', last = P.endOfMonth(first);
+  let c = '<i></i>'.repeat(P.dow(first));
+  for (let d = first; d <= last; d = P.addDays(d, 1)) c += `<button type="button" class="cd${d === Td ? ' today' : ''}${d === v ? ' on' : ''}" data-dp="day" data-k="${k}" data-day="${d}" aria-label="${esc(longDay(d))}" aria-pressed="${d === v}"><span>${+d.slice(8)}</span></button>`;
+  return `<div class="box dp" id="dpBox"><div class="calHead"><h4>${esc(gfmt(first, { month: 'long', year: 'numeric' }))}</h4><div class="calNav"><button type="button" class="chip" data-dp="prev" aria-label="الشهر اللي قبل">›</button><button type="button" class="chip" data-dp="next" aria-label="الشهر اللي بعد">‹</button></div></div><div class="calG">${calWds}${c}</div></div>`;
+}
+/* set(k, v) يحفظ القيمة، وdraw يعيد الرسم */
+function dpWire(box, set, draw) {
+  $(box).addEventListener('click', e => {
+    const b = e.target.closest('[data-dp]'); if (!b) return;
+    const { dp, k, day, val } = b.dataset, id = b.id;
+    const a = document.activeElement; if (a && a !== b && /^(INPUT|TEXTAREA)$/.test(a.tagName)) a.blur(); // يحفظ اللي انكتب ويسكّر الكيبورد
+    if (dp === 'open') { if (dpId === id) dpId = null; else { dpId = id; dpMonth = (val || T()).slice(0, 7); } draw(); }
+    else if (dp === 'prev' || dp === 'next') { const [y, m] = dpMonth.split('-').map(Number); dpMonth = new Date(Date.UTC(y, m - 1 + (dp === 'prev' ? -1 : 1), 1)).toISOString().slice(0, 7); draw(); }
+    else { dpId = null; set(k, dp === 'day' ? day : null); }
+    const p = $('#dpBox'); if (p && dp === 'open') p.scrollIntoView({ block: 'nearest' });
+  });
+}
+
 /* ---------- الإضافة ---------- */
 let addOv = {};
 function parsedAdd() {
@@ -363,7 +435,7 @@ function parsedAdd() {
   if (items.length === 1) Object.assign(items[0], addOv);
   return items;
 }
-function openAdd() { $('#addIn').value = ''; addOv = {}; renderPrev(); show('#addSheet'); setTimeout(() => $('#addIn').focus(), 80); }
+function openAdd() { $('#addIn').value = ''; addOv = {}; dpId = null; renderPrev(); show('#addSheet'); setTimeout(() => $('#addIn').focus(), 80); }
 $('#addBtn').addEventListener('click', openAdd);
 $('#addIn').addEventListener('input', () => { if (!$('#addIn').value.trim()) addOv = {}; renderPrev(); });
 function tagsOf(it) {
@@ -384,8 +456,9 @@ function renderPrev() {
   const it = items[0];
   box.innerHTML = `<div class="pv"><p class="small" style="margin:0 0 2px">بتنحفظ كذا:</p><div class="ti">${esc(it.title)}</div>
     <div class="f">${seg('kind', [['task', 'مهمة'], ['appt', 'موعد']], it.kind)}</div>
-    <div class="two"><div class="f"><label for="pD">التاريخ</label><input type="date" class="in" id="pD" data-k="date" value="${it.date || ''}"></div>
+    <div class="two"><div class="f"><label for="pD">التاريخ</label>${dpField('pD', 'date', it.date)}</div>
     <div class="f"><label for="pT">الوقت</label><input type="time" class="in" id="pT" data-k="time" value="${it.time || ''}"></div></div>
+    ${dpCal('pD', 'date', it.date)}
     ${it.date ? `<p class="small" style="margin:-8px 0 12px">${esc(longDay(it.date))}${it.time ? ' · ' + t12(it.time) : ''} · ${esc(hijri(it.date))}</p>` : ''}
     <div class="f"><span class="lb">الأهمية</span>${seg('priority', [['high', 'عالية'], ['med', 'عادية'], ['low', 'منخفضة']], it.priority)}</div>
     <div class="f"><span class="lb">المجال</span>${seg('cat', CATS.map(c => [c, c]), it.cat)}</div>
@@ -393,6 +466,7 @@ function renderPrev() {
 }
 $('#addPrev').addEventListener('click', e => { const b = e.target.closest('.seg button'); if (!b) return; addOv[b.parentElement.dataset.k] = b.dataset.v; renderPrev(); });
 $('#addPrev').addEventListener('change', e => { const k = e.target.dataset.k; if (!k) return; addOv[k] = e.target.value.trim() || null; renderPrev(); });
+dpWire('#addPrev', (k, v) => { addOv[k] = v; renderPrev(); }, renderPrev);
 $('#addSave').addEventListener('click', () => {
   const items = parsedAdd(); if (!items.length) return;
   const now = Date.now(), Td = T(), added = [];
@@ -413,22 +487,24 @@ $('#addSave').addEventListener('click', () => {
 /* ---------- التفاصيل ---------- */
 const durs = [[15, 'ربع ساعة'], [30, 'نص ساعة'], [45, '45 دقيقة'], [60, 'ساعة'], [90, 'ساعة ونص'], [120, 'ساعتين'], [180, '3 ساعات']];
 let edId = null;
-function openEd(id) { edId = id; renderEd(); show('#edSheet'); $('#edSheet .panel').scrollTop = 0; }
+function openEd(id) { edId = id; dpId = null; renderEd(); show('#edSheet'); $('#edSheet .panel').scrollTop = 0; }
 function renderEd() {
   const t = get(edId); if (!t) { hide('#edSheet'); return; }
   const steps = (t.steps || []).map(s => `<li class="${s.done ? 'done' : ''}" data-step="${esc(s.id)}"><button type="button" class="ck" data-act="stepToggle" aria-label="${s.done ? 'رجّعها' : 'تم'}" style="${s.done ? 'background:var(--ink);border-color:var(--ink)' : ''}"></button><span>${esc(s.t)}</span><button type="button" class="x" data-act="stepDel" aria-label="حذف الخطوة">×</button></li>`).join('');
   $('#edBody').innerHTML = `
     <div class="f"><label for="eTi">المهمة</label><textarea class="in" id="eTi" data-k="title" rows="2">${esc(t.title)}</textarea></div>
     <div class="f"><span class="lb">النوع</span>${seg('kind', [['task', 'مهمة'], ['appt', 'موعد']], t.kind)}</div>
-    <div class="two"><div class="f"><label for="eD">التاريخ</label><input type="date" class="in" id="eD" data-k="date" value="${t.date || ''}"></div>
+    <div class="two"><div class="f"><label for="eD">التاريخ</label>${dpField('eD', 'date', t.date)}</div>
       <div class="f"><label for="eT">الوقت</label><input type="time" class="in" id="eT" data-k="time" value="${t.time || ''}"></div></div>
+    ${dpCal('eD', 'date', t.date)}
     ${t.date ? `<p class="small" style="margin:-8px 0 12px">${esc(longDay(t.date))} · ${esc(hijri(t.date, { year: 'numeric' }))}</p>` : ''}
     ${t.time ? `<div class="f"><label for="eDur">المدة</label><select class="in" id="eDur" data-k="dur">${durs.map(([v, l]) => `<option value="${v}"${(t.dur || 60) === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>` : ''}
     <div class="f"><span class="lb">الأهمية</span>${seg('priority', [['high', 'عالية'], ['med', 'عادية'], ['low', 'منخفضة']], t.priority)}</div>
     <div class="f"><span class="lb">نوعها</span>${seg('load', LOADS, loadOf(t))}</div>
     <div class="f"><span class="lb">المجال</span>${seg('cat', CATS.map(c => [c, c]), t.cat)}</div>
     <div class="f"><label for="eW">بانتظار مين؟</label><input class="in" id="eW" data-k="waitingOn" value="${esc(t.waitingOn || '')}" placeholder="اتركه فاضي إذا ما تنتظر أحد"></div>
-    ${t.waitingOn ? `<div class="f"><label for="eF">أتابعها يوم</label><input type="date" class="in" id="eF" data-k="followUp" value="${t.followUp || ''}"></div>
+    ${t.waitingOn ? `<div class="f"><label for="eF">أتابعها يوم</label>${dpField('eF', 'followUp', t.followUp)}</div>
+      ${dpCal('eF', 'followUp', t.followUp)}
       <div class="row2" style="margin:-4px 0 14px"><button type="button" class="btn" data-act="copyMsg">انسخ رسالة تذكير</button><button type="button" class="btn" data-act="nudged">تابعت، أجّل يومين</button></div>` : ''}
     <div class="f"><span class="lb">الخطوات</span>${steps ? `<ul class="steps">${steps}</ul>` : ''}
       <div class="addStep"><input class="in" id="stepIn" placeholder="أضف خطوة" enterkeyhint="done"><button type="button" class="btn" data-act="stepAdd">أضف</button></div></div>
@@ -490,13 +566,14 @@ $('#edBody').addEventListener('keydown', e => { if (e.target.id === 'stepIn' && 
 $('#edBody').addEventListener('change', e => {
   const t = get(edId), k = e.target.dataset.k; if (!t || !k) return;
   let v = e.target.value; if (typeof v === 'string') v = v.trim();
-  if (k === 'title') { if (!v) { e.target.value = t.title; return; } upd(t, { title: v }); render(); return; }
+  if (k === 'title') { if (!v) { e.target.value = t.title; return; } upd(t, { title: v }); render(true); return; } // بدون إعادة رسم النافذة عشان ما تضيع الضغطة الجاية
   if (k === 'dur') { upd(t, { dur: +v || 60 }); render(); return; }
   if (k === 'notes') { upd(t, { notes: v }); return; }
   if (k === 'waitingOn') { upd(t, v ? { waitingOn: v, followUp: t.followUp || P.addWork(T(), 2) } : { waitingOn: null, followUp: null, followUpTime: null }); render(); return; }
-  if (k === 'followUp' && !v) { upd(t, { followUp: null, followUpTime: null, cal: false }); render(); return; }
-  if (k === 'date' || k === 'time' || k === 'followUp' || k === 'followUpTime') { upd(t, { [k]: v || null, cal: false }); render(); }
+  if (k === 'time' || k === 'followUpTime') { upd(t, { [k]: v || null, cal: false }); render(); }
 });
+
+dpWire('#edBody', (k, v) => { const t = get(edId); if (!t) return; upd(t, Object.assign({ [k]: v, cal: false }, k === 'followUp' && !v ? { followUpTime: null } : {})); render(); }, renderEd);
 
 /* ---------- التقويم ---------- */
 const icsEsc = s => String(s).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');

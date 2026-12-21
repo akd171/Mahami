@@ -200,3 +200,20 @@ select.chip{appearance:none;-webkit-appearance:none}
 #ptr{position:fixed;z-index:6;top:calc(var(--safeT) + 8px);left:50%;transform:translate(-50%,-12px);opacity:0;pointer-events:none;
   background:var(--ink);color:var(--bg);border-radius:99px;padding:6px 14px;font-size:14px;font-weight:600;transition:opacity .15s,transform .15s}
 #ptr.on{opacity:1;transform:translate(-50%,0)}
+
+/* العرض الأسبوعي */
+.wkDay{scroll-margin-top:calc(var(--safeT) + 92px)}
+
+/* اختيار التاريخ */
+.dpF{position:relative}
+.dpB{text-align:start;padding-inline-end:44px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dpB.none{color:var(--mute)}
+.dpX{position:absolute;inset-inline-end:0;top:0;width:44px;height:100%;background:none;border:0;color:var(--mute);font-size:22px;line-height:1}
+.dp .calHead{margin:0 0 6px}
+.dp .calHead h4{margin:0}
+.dp .cd{min-height:42px;padding:0;align-content:center}
+.dp .cd.on{background:var(--ink);color:var(--bg)}
+
+/* الكيبورد مفتوح: نافذة المهمة فوقه */
+.kb #addSheet,.kb #edSheet{top:var(--vt);bottom:auto;height:var(--vh);box-shadow:0 0 0 100vh rgb(0 0 0/.38)}
+.kb #addSheet .panel,.kb #edSheet .panel{height:calc(100% - var(--safeT) - 8px);max-height:none;padding-bottom:24px;animation:none}
