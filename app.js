@@ -45,6 +45,77 @@ function t12(t) { if (!t) return ''; let [h, m] = t.split(':').map(Number); cons
 const sortT = (a, b) => (a.date || '9999').localeCompare(b.date || '9999') || (a.time || '99').localeCompare(b.time || '99') || prank(a.priority) - prank(b.priority) || a.createdAt - b.createdAt;
 const keyDate = t => t.date || (t.waitingOn ? t.followUp : null);
 
+/* ---------- التكرار والوقت بالصلاة ---------- */
+const DN = ['أحد', 'اثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'];
+const sameDays = (a, b) => (a || []).slice().sort().join() === (b || []).slice().sort().join();
+function repText(r) {
+  const n = r.n || 1, cnt = (one, two, few, many) => n === 1 ? 'كل ' + one : n === 2 ? 'كل ' + two : 'كل ' + n + ' ' + (n <= 10 ? few : many);
+  if (r.every === 'day') return cnt('يوم', 'يومين', 'أيام', 'يوم');
+  if (r.every === 'week') {
+    if (n === 1 && r.days.length > 1 && sameDays(r.days, S.settings.workDays)) return 'أيام الدوام';
+    const d = r.days.map(x => DN[x]).join(' و');
+    return n === 1 ? 'كل ' + d : cnt('', 'أسبوعين', 'أسابيع', 'أسبوع') + ' (' + d + ')';
+  }
+  if (r.every === 'month') return r.dom === 'last' ? (n === 1 ? 'آخر كل شهر' : 'آخر ' + cnt('', 'شهرين', 'شهور', 'شهر')) : cnt('شهر', 'شهرين', 'شهور', 'شهر') + ' يوم ' + r.dom;
+  return cnt('سنة', 'سنتين', 'سنوات', 'سنة');
+}
+const REPS = [['none', 'ما تتكرر'], ['day', 'كل يوم'], ['work', 'أيام الدوام'], ['week', 'كل أسبوع'], ['week2', 'كل أسبوعين'], ['month', 'كل شهر'], ['year', 'كل سنة']];
+const repRule = k => ({ day: { every: 'day', n: 1 }, work: { every: 'week', n: 1, days: (S.settings.workDays || []).slice() }, week: { every: 'week', n: 1 }, week2: { every: 'week', n: 2 }, month: { every: 'month', n: 1 }, year: { every: 'year', n: 1 } })[k];
+function repKey(r) {
+  if (!r) return 'none';
+  if (r.every === 'week') return r.days.length === 1 && r.n <= 2 ? (r.n === 1 ? 'week' : 'week2') : r.n === 1 && r.days.length > 1 && sameDays(r.days, S.settings.workDays) ? 'work' : 'x';
+  return r.n === 1 && r.dom !== 'last' ? r.every : 'x';
+}
+const repSel = (id, r) => { const k = repKey(r); return `<div class="f"><label for="${id}">التكرار</label><select class="in" id="${id}" data-k="rep">${REPS.concat(k === 'x' ? [['x', repText(r)]] : []).map(([v, l]) => `<option value="${v}"${v === k ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></div>`; };
+const repNote = (r, date) => r && date !== r.cur ? '<p class="small" style="margin:-8px 0 12px">تغيّر هالمرة بس</p>' : '';
+const missText = n => n === 1 ? 'فاتتك مرة' : n === 2 ? 'فاتتك مرتين' : `فاتتك ${n} ${n <= 10 ? 'مرات' : 'مرة'}`;
+const PN = { fajr: 'الفجر', dhuhr: 'الظهر', asr: 'العصر', maghrib: 'المغرب', isha: 'العشاء', jumuah: 'صلاة الجمعة' };
+const PM = { 15: 'ربع ساعة', 20: '20 دقيقة', 30: 'نص ساعة', 60: 'ساعة', 75: 'ساعة وربع', 90: 'ساعة ونص', 120: 'ساعتين' };
+const prayText = p => (p.op === 'before' ? 'قبل ' : 'بعد ') + PN[p.k] + (p.min != null ? ' ب' + (PM[p.min] && !/^\d/.test(PM[p.min]) ? PM[p.min] : 'ـ' + (p.min % 60 === 0 ? p.min / 60 + ' ساعات' : p.min + ' دقيقة')) : '');
+const prayTag = p => p ? ` <span class="prayL">${esc(prayText(p))}</span>` : '';
+const prayAt = (p, d) => P.prayTime(p, prayersOf(d), S.settings.prayerMin);
+/* وقت المرة العادي في يوم معيّن: من الصلاة، أو وقت السلسلة */
+const repTime = (t, d) => t.pray ? prayAt(t.pray, d) : (t.rep.time || null);
+/* يعيد حساب وقت الصلاة لمهمة تغيّر يومها. يرجّع true إذا تغيّر الوقت */
+function prayFix(t) {
+  if (!t.pray || t.done) return false;
+  const k = t.date || !t.waitingOn ? 'time' : 'followUpTime', d = keyDate(t), v = d ? prayAt(t.pray, d) : null;
+  if ((t[k] || null) === v) return false;
+  t[k] = v; return true;
+}
+function prayAll() { S.tasks.forEach(t => { if (prayFix(t)) t.updatedAt = Date.now(); }); save(); }
+/* مدة ووقت خطة اليوم لهالمرة بس: يرجعون لأصلهم لما تنتقل */
+function repTo(t, d, keep) {
+  const r = t.rep = Object.assign({}, t.rep, { cur: d });
+  if (keep) return;
+  t.date = d; t.time = repTime(t, d); if (r.dur) { t.dur = r.dur; delete r.dur; }
+}
+/* المتكررة اللي جا موعدها الجديد وما أُنجزت: تنتقل لآخر موعد وصل */
+function rollReps() {
+  const Td = T(); let ch = false;
+  S.tasks.forEach(t => {
+    if (!t.rep || t.done || !(t.rep.cur < Td)) return;
+    const { last, k } = P.rollTo(t.rep, Td); if (!k) return;
+    repTo(t, last, t.date === last && t.rep.dur);
+    t.rep.missed = (t.rep.missed || 0) + k; t.updatedAt = (t.updatedAt || 0) + 1; ch = true;
+  });
+  if (ch) save();
+}
+/* يحط قاعدة تكرار على مهمة موجودة */
+function setRep(t, k) {
+  if (k === 'x') return;
+  if (k === 'none') { const o = { rep: null }; if (t.rep && t.rep.dur) o.dur = t.dur; upd(t, o); return; }
+  const o = { followUp: null, followUpTime: null }, tm = t.date ? t.time : (t.waitingOn ? t.followUpTime || t.time : t.time);
+  const r = P.mkRep(repRule(k), keyDate(t) || T()); r.time = tm || null;
+  upd(t, Object.assign(o, { rep: r, date: r.cur, time: tm || null })); prayFix(t); save();
+}
+/* تغيير الوقت باليد: للمتكررة يصير لكل المرات الجاية */
+function setTime(t, k, v) {
+  const o = { [k]: v || null, pray: null };
+  if (t.rep) { o.rep = Object.assign({}, t.rep, { time: v || null }); if (o.rep.dur) { o.dur = o.rep.dur; delete o.rep.dur; } } else o.cal = false;
+  upd(t, o);
+}
+
 /* ---------- عناصر مشتركة ---------- */
 function row(t, o) {
   o = o || {};
@@ -55,6 +126,7 @@ function row(t, o) {
     else if (!o.noDate) m.push(`<span class="${!t.done && n <= 1 ? 'pl soon' : ''}">${esc(rel(t.date))}</span>`);
   }
   if (t.time) m.push(`<span class="tm">${t12(t.time)}</span>`);
+  if (t.rep && !t.done) { m.push(`<span>${esc(repText(t.rep))}</span>`); if (t.rep.missed) m.push(`<span class="pl late">${missText(t.rep.missed)}</span>`); }
   if (t.waitingOn) {
     m.push(`<span>بانتظار: ${esc(t.waitingOn)}</span>`);
     if (t.followUp && !t.done && !o.noFup) { const n = P.diff(t.followUp, Td); m.push(`<span class="${n <= 0 ? 'pl soon' : ''}">${n <= 0 ? 'تابع اليوم' : 'متابعة ' + esc(rel(t.followUp))}</span>`); }
@@ -70,7 +142,7 @@ function row(t, o) {
 }
 const list = (items, o) => `<ul>${items.map(t => row(t, o)).join('')}</ul>`;
 const sec = (title, items, o, cls) => items.length ? `<section><h3 class="${cls || ''}">${title} <span class="n">${items.length}</span></h3>${list(items, o)}</section>` : '';
-const waitQA = t => `<div class="qa"><button type="button" class="chip" data-act="copyMsg">انسخ رسالة تذكير</button><button type="button" class="chip" data-act="nudged">تابعت، أجّل يومين</button></div>`;
+const waitQA = t => `<div class="qa"><button type="button" class="chip" data-act="copyMsg">انسخ رسالة تذكير</button>${t.rep ? '' : '<button type="button" class="chip" data-act="nudged">تابعت، أجّل يومين</button>'}</div>`;
 /* فلتر «عمل | شخصي | الكل» لتبويبي اليوم والقادم: محلي بس، وما يتزامن */
 const FKEY = 'mahami.filter';
 const fltMatch = (t, f) => f === 'all' || (f === 'work' ? t.cat === 'عمل' : t.cat !== 'عمل');
@@ -258,6 +330,7 @@ const TITLES = { today: 'اليوم', next: 'القادم', wait: 'بانتظا�
 let tab = location.hash.slice(1); if (!VIEWS[tab]) tab = 'today';
 
 function render(keepEd) {
+  rollReps();
   const Td = T();
   $('#h').textContent = TITLES[tab];
   $('#sub').textContent = tab === 'today' ? `${longDay(Td)} · ${hijri(Td, { year: 'numeric' })}` :
@@ -278,11 +351,27 @@ window.addEventListener('scroll', () => $('.top').classList.toggle('shadow', win
 
 /* ---------- الإجراءات ---------- */
 function toggle(t) {
+  if (t.rep && !t.done) return doneRep(t);
   const prev = { done: t.done, doneAt: t.doneAt };
   t.done = !t.done; t.doneAt = t.done ? Date.now() : null; t.updatedAt = Date.now();
   save(); render();
-  toast(t.done ? 'تم ✓ ' + t.title.slice(0, 28) : 'رجعت مفتوحة', 'تراجع', () => { Object.assign(t, prev); save(); render(); });
+  toast(t.done ? 'تم ✓ ' + t.title.slice(0, 28) : 'رجعت مفتوحة', 'تراجع', () => { const x = get(t.id) || t; Object.assign(x, prev, { updatedAt: Date.now() }); save(); render(); });
 }
+/* إنجاز مرة من متكررة: نسخة منجزة، والأصلية تنتقل للموعد الجاي */
+function doneRep(t) {
+  const prev = JSON.parse(JSON.stringify(t)), id = t.id + '-' + t.rep.cur, now = Date.now(), Td = T();
+  const c = Object.assign(JSON.parse(JSON.stringify(t)), { id, rep: null, done: true, doneAt: now, cal: false, calSent: null, updatedAt: Math.max(now, (S.deleted[id] || 0) + 1) });
+  delete S.deleted[id]; S.tasks = S.tasks.filter(x => x.id !== id); S.tasks.push(c);
+  repTo(t, P.nextOcc(t.rep, t.rep.cur > Td ? t.rep.cur : Td));
+  t.rep.missed = 0; t.nudges = 0; (t.steps || []).forEach(x => { x.done = false; }); t.updatedAt = now;
+  save(); render();
+  toast('تم ✓ المرة الجاية ' + rel(t.date), 'تراجع', () => {
+    const n = Date.now(); S.tasks = S.tasks.filter(x => x.id !== id); S.deleted[id] = Math.max(n, c.updatedAt);
+    const x = get(t.id); if (x) Object.assign(x, prev, { updatedAt: n });
+    save(); render();
+  });
+}
+const delText = t => 'تحذف «' + t.title.slice(0, 40) + '»؟' + (t.rep ? ' بتوقف كل مراتها الجاية، والمنجز يبقى. إذا أضفتها للتقويم، احذفها منه بنفسك.' : '');
 function del(t) {
   const i = S.tasks.indexOf(t); if (i < 0) return;
   S.tasks.splice(i, 1); S.deleted[t.id] = Date.now(); save();
@@ -290,7 +379,7 @@ function del(t) {
   render();
   toast('انحذفت: ' + t.title.slice(0, 28), 'تراجع', () => { delete S.deleted[t.id]; t.updatedAt = Date.now(); S.tasks.splice(Math.min(i, S.tasks.length), 0, t); save(); render(); });
 }
-function nudged(t) { t.followUp = P.addWork(T(), 2); t.nudges = (t.nudges || 0) + 1; t.updatedAt = Date.now(); save(); render(); toast('المتابعة الجاية ' + rel(t.followUp)); }
+function nudged(t) { t.followUp = P.addWork(T(), 2); t.nudges = (t.nudges || 0) + 1; prayFix(t); t.updatedAt = Date.now(); save(); render(); toast('المتابعة الجاية ' + rel(t.followUp)); }
 
 const TRIG = new Set(['اتابع', 'تابع', 'نتابع', 'بتابع', 'متابعه', 'مع', 'انتظر', 'ننتظر', 'بانتظار', 'انتظار', 'منتظر', 'استنى', 'رد', 'ردهم', 'رده', 'ردها', 'من', 'موافقه', 'اعتماد', 'توقيع', 'تعليق', 'ملاحظات', 'جواب', 'ذكر', 'اذكر', 'على', 'عن', 'بخصوص', 'اتواصل', 'تواصل']);
 function topicOf(t) {
@@ -322,12 +411,12 @@ $('#view').addEventListener('click', e => {
   if (act === 'open' && t) return openEd(t.id);
   if (act === 'copyMsg' && t) return copy(msgFor(t));
   if (act === 'nudged' && t) return nudged(t);
-  if (act === 'del' && t) return del(t);
-  if (act === 'toSun' && t) { const prev = t.date; t.date = P.nextDow(T(), 0); t.cal = false; save(); render(); return toast('انتقلت للأحد', 'تراجع', () => { t.date = prev; save(); render(); }); }
+  if (act === 'del' && t) { if (t.rep) { confirmBox(delText(t), 'احذف').then(ok => { if (ok) del(t); }); return; } return del(t); }
+  if (act === 'toSun' && t) { const prev = t.date; t.date = P.nextDow(T(), 0); t.cal = false; prayFix(t); t.updatedAt = Date.now(); save(); render(); return toast('انتقلت للأحد', 'تراجع', () => { const x = get(t.id) || t; x.date = prev; prayFix(x); x.updatedAt = Date.now(); save(); render(); }); }
   if (act === 'allToSun') {
     const Td = T(), sun = P.nextDow(Td, 0), late = S.tasks.filter(x => !x.done && x.date && x.date < Td), prev = late.map(x => [x, x.date]);
-    late.forEach(x => { x.date = sun; x.cal = false; }); save(); render();
-    return toast(`انتقلت ${late.length} للأحد`, 'تراجع', () => { prev.forEach(([x, d]) => x.date = d); save(); render(); });
+    late.forEach(x => { x.date = sun; x.cal = false; prayFix(x); x.updatedAt = Date.now(); }); save(); render();
+    return toast(`انتقلت ${late.length} للأحد`, 'تراجع', () => { prev.forEach(([o, d]) => { const x = get(o.id) || o; x.date = d; prayFix(x); x.updatedAt = Date.now(); }); save(); render(); });
   }
   if (act === 'hideInstall') { S.settings.installHidden = true; save(); return render(); }
   if (act === 'backup') return exportBackup();
@@ -407,7 +496,7 @@ $('#toastA').addEventListener('click', () => { const f = toastFn; toastFn = null
    بدل نافذة التاريخ حقت الآيفون: هي تعبّي تاريخ اليوم من نفسها أول ما تنفتح، وما تخلّيك تمسح التاريخ */
 let dpId = null, dpMonth = null;
 const dpText = d => gfmt(d, Object.assign({ day: 'numeric', month: 'long' }, d.slice(0, 4) === T().slice(0, 4) ? {} : { year: 'numeric' }));
-const dpField = (id, k, v) => `<div class="dpF"><button type="button" class="in dpB${v ? ' hasX' : ' none'}" id="${id}" data-dp="open" data-k="${k}" data-val="${esc(v || '')}" aria-expanded="${dpId === id}">${v ? esc(dpText(v)) : 'بدون تاريخ'}</button>${v ? `<button type="button" class="dpX" data-dp="clear" data-k="${k}" aria-label="شيل التاريخ">×</button>` : ''}</div>`;
+const dpField = (id, k, v, keep) => `<div class="dpF"><button type="button" class="in dpB${v ? (keep ? '' : ' hasX') : ' none'}" id="${id}" data-dp="open" data-k="${k}" data-val="${esc(v || '')}" aria-expanded="${dpId === id}">${v ? esc(dpText(v)) : 'بدون تاريخ'}</button>${v && !keep ? `<button type="button" class="dpX" data-dp="clear" data-k="${k}" aria-label="شيل التاريخ">×</button>` : ''}</div>`;
 function dpCal(id, k, v) {
   if (dpId !== id) return '';
   const Td = T(), first = dpMonth + '-01', last = P.endOfMonth(first);
@@ -457,9 +546,25 @@ function dpWire(box, set, draw) {
 /* ---------- الإضافة ---------- */
 let addOv = {};
 function parsedAdd() {
-  const items = P.parse($('#addIn').value, { defaultCat: S.settings.lastCat, extraWork: workWords() });
-  if (items.length === 1) Object.assign(items[0], addOv);
+  const items = P.parse($('#addIn').value, { defaultCat: S.settings.lastCat, extraWork: workWords(), prayers: prayersOf, prayerMin: S.settings.prayerMin, workDays: S.settings.workDays });
+  if (items.length === 1) applyOv(items[0], addOv);
   return items;
+}
+/* تعديلات المعاينة فوق اللي انفهم من الكلام */
+function applyOv(it, ov) {
+  const { rep, ...o } = ov, d0 = it.date; Object.assign(it, o);
+  if ('time' in ov) it.pray = null;
+  if (rep === 'none') it.rep = it.rule = null;
+  else if (rep && rep !== 'x') it.rule = repRule(rep);
+  if (it.rule) {
+    if ((rep && rep !== 'x') || ov.date) {
+      it.rep = P.mkRep(it.rule, ov.date || d0 || it.followUp || T());
+      it.date = ov.date || it.rep.cur;
+    } else it.date = d0;
+    it.followUp = null;
+  }
+  if (it.pray) { const d = it.date || it.followUp; it.time = d ? prayAt(it.pray, d) : null; }
+  if (it.rep) it.rep.time = it.time || null;
 }
 function openAdd() { $('#addIn').value = ''; addOv = {}; dpId = null; renderPrev(); show('#addSheet'); setTimeout(() => $('#addIn').focus(), 80); }
 $('#addBtn').addEventListener('click', openAdd);
@@ -469,11 +574,14 @@ function tagsOf(it) {
   g.push(`<span class="tag">${it.kind === 'appt' ? 'موعد' : 'مهمة'}</span>`);
   if (it.date) g.push(`<span class="tag">${esc(longDay(it.date))}</span>`);
   if (it.time) g.push(`<span class="tag">${t12(it.time)}</span>`);
+  if (it.pray) g.push(`<span class="tag">${esc(prayText(it.pray))}</span>`);
+  if (it.rep) g.push(`<span class="tag">${esc(repText(it.rep))}</span>`);
   if (it.priority === 'high') g.push('<span class="tag hi">مهم</span>'); else if (it.priority === 'low') g.push('<span class="tag">غير مستعجل</span>');
   g.push(`<span class="tag">${esc(it.cat)}</span>`);
   if (it.waitingOn) g.push(`<span class="tag">بانتظار: ${esc(it.waitingOn)}</span>`);
-  return `<div class="tags">${g.join('')}</div>`;
+  return `<div class="tags">${g.join('')}</div>${prevNotes(it)}`;
 }
+const prevNotes = it => (it.pray && !it.time && !prayersOf(T()) ? '<p class="small warn">اختر مدينتك من الإعدادات عشان ينحسب وقت الصلاة</p>' : '') + (it.hijriRep && !it.rep ? '<p class="small warn">التكرار بالهجري مو مدعوم الحين</p>' : '');
 function renderPrev() {
   const items = parsedAdd(), box = $('#addPrev');
   $('#addSave').disabled = !items.length;
@@ -482,10 +590,12 @@ function renderPrev() {
   const it = items[0];
   box.innerHTML = `<div class="pv"><p class="small" style="margin:0 0 2px">بتنحفظ كذا:</p><div class="ti">${esc(it.title)}</div>
     <div class="f">${seg('kind', [['task', 'مهمة'], ['appt', 'موعد']], it.kind)}</div>
-    <div class="two"><div class="f"><label for="pD">التاريخ</label>${dpField('pD', 'date', it.date)}</div>
-    <div class="f"><label for="pT">الوقت</label>${tpField('pT', 'time', it.time, { x: 1 })}</div></div>
+    <div class="two"><div class="f"><label for="pD">التاريخ</label>${dpField('pD', 'date', it.date, !!it.rep)}</div>
+    <div class="f"><label for="pT">الوقت${prayTag(it.pray)}</label>${tpField('pT', 'time', it.time, { x: 1 })}</div></div>
     ${dpCal('pD', 'date', it.date)}${tpBox('pT', 'time', it.time)}
     ${it.date ? `<p class="small" style="margin:-8px 0 12px">${esc(longDay(it.date))}${it.time ? ' · ' + t12(it.time) : ''} · ${esc(hijri(it.date))}</p>` : ''}
+    ${repNote(it.rep, it.date)}${prevNotes(it)}
+    ${repSel('pR', it.rep)}
     <div class="f"><span class="lb">الأهمية</span>${seg('priority', [['high', 'عالية'], ['med', 'عادية'], ['low', 'منخفضة']], it.priority)}</div>
     <div class="f"><span class="lb">المجال</span>${seg('cat', CATS.map(c => [c, c]), it.cat)}</div>
     <div class="f" style="margin:0"><label for="pW">بانتظار مين؟</label><input class="in" id="pW" data-k="waitingOn" value="${esc(it.waitingOn || '')}" placeholder="اتركه فاضي إذا ما تنتظر أحد"></div></div>`;
@@ -498,9 +608,10 @@ $('#addSave').addEventListener('click', () => {
   const now = Date.now(), Td = T(), added = [];
   items.forEach((it, i) => {
     const t = { id: uid(), title: it.title, kind: it.kind === 'appt' ? 'appt' : 'task', date: it.date || null, time: it.time || null, dur: 60,
-      followUp: it.waitingOn ? (it.followUp || P.addWork(Td, 2)) : null, priority: ['high', 'med', 'low'].includes(it.priority) ? it.priority : 'med',
-      cat: CATS.includes(it.cat) ? it.cat : S.settings.lastCat, waitingOn: it.waitingOn || null, followUpTime: null, load: null, est: null, notes: '', steps: [],
+      followUp: it.waitingOn && !it.rep ? (it.followUp || P.addWork(Td, 2)) : null, priority: ['high', 'med', 'low'].includes(it.priority) ? it.priority : 'med',
+      cat: CATS.includes(it.cat) ? it.cat : S.settings.lastCat, waitingOn: it.waitingOn || null, followUpTime: null, rep: it.rep || null, pray: it.pray || null, load: null, est: null, notes: '', steps: [],
       done: false, doneAt: null, createdAt: now + i, updatedAt: now, cal: false, nudges: 0 };
+    if (t.pray && !t.date && t.waitingOn) { t.time = null; prayFix(t); }
     S.tasks.push(t); added.push(t);
   });
   if (items.length === 1 && addOv.cat) { S.settings.lastCat = addOv.cat; S.settingsAt = Date.now(); }
@@ -520,16 +631,17 @@ function renderEd() {
   $('#edBody').innerHTML = `
     <div class="f"><label for="eTi">المهمة</label><textarea class="in" id="eTi" data-k="title" rows="2">${esc(t.title)}</textarea></div>
     <div class="f"><span class="lb">النوع</span>${seg('kind', [['task', 'مهمة'], ['appt', 'موعد']], t.kind)}</div>
-    <div class="two"><div class="f"><label for="eD">التاريخ</label>${dpField('eD', 'date', t.date)}</div>
-      <div class="f"><label for="eT">الوقت</label>${tpField('eT', 'time', t.time, { x: 1 })}</div></div>
+    <div class="two"><div class="f"><label for="eD">التاريخ</label>${dpField('eD', 'date', t.date, !!t.rep)}</div>
+      <div class="f"><label for="eT">الوقت${t.date || !t.waitingOn ? prayTag(t.pray) : ''}</label>${tpField('eT', 'time', t.time, { x: 1 })}</div></div>
     ${dpCal('eD', 'date', t.date)}${tpBox('eT', 'time', t.time)}
     ${t.date ? `<p class="small" style="margin:-8px 0 12px">${esc(longDay(t.date))} · ${esc(hijri(t.date, { year: 'numeric' }))}</p>` : ''}
+    ${repNote(t.rep, t.date)}${repSel('eR', t.rep)}
     ${t.time ? `<div class="f"><label for="eDur">المدة</label><select class="in" id="eDur" data-k="dur">${durs.map(([v, l]) => `<option value="${v}"${(t.dur || 60) === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>` : ''}
     <div class="f"><span class="lb">الأهمية</span>${seg('priority', [['high', 'عالية'], ['med', 'عادية'], ['low', 'منخفضة']], t.priority)}</div>
     <div class="f"><span class="lb">نوعها</span>${seg('load', LOADS, loadOf(t))}</div>
     <div class="f"><span class="lb">المجال</span>${seg('cat', CATS.map(c => [c, c]), t.cat)}</div>
     <div class="f"><label for="eW">بانتظار مين؟</label><input class="in" id="eW" data-k="waitingOn" value="${esc(t.waitingOn || '')}" placeholder="اتركه فاضي إذا ما تنتظر أحد"></div>
-    ${t.waitingOn ? `<div class="f"><label for="eF">أتابعها يوم</label>${dpField('eF', 'followUp', t.followUp)}</div>
+    ${t.waitingOn && t.rep ? `<div class="row2" style="margin:-4px 0 14px"><button type="button" class="btn" data-act="copyMsg">انسخ رسالة تذكير</button></div>` : t.waitingOn ? `<div class="f"><label for="eF">أتابعها يوم</label>${dpField('eF', 'followUp', t.followUp)}</div>
       ${dpCal('eF', 'followUp', t.followUp)}
       <div class="row2" style="margin:-4px 0 14px"><button type="button" class="btn" data-act="copyMsg">انسخ رسالة تذكير</button><button type="button" class="btn" data-act="nudged">تابعت، أجّل يومين</button></div>` : ''}
     <div class="f"><span class="lb">الخطوات</span>${steps ? `<ul class="steps">${steps}</ul>` : ''}
@@ -538,12 +650,19 @@ function renderEd() {
     ${calBox(t)}
     <div class="row2"><button type="button" class="btn ${t.done ? '' : 'pri'}" data-act="toggle">${t.done ? 'رجّعها مفتوحة' : 'تم ✓'}</button><button type="button" class="btn danger" data-act="del">حذف</button></div>`;
 }
-function calTarget(t) { return t.date ? { date: t.date, time: t.time, fup: false } : (t.waitingOn && t.followUp ? { date: t.followUp, time: t.followUpTime || null, fup: true } : null); }
+function calTarget(t) { return t.rep ? { date: t.rep.cur, time: repTime(t, t.rep.cur), fup: false } : t.date ? { date: t.date, time: t.time, fup: false } : (t.waitingOn && t.followUp ? { date: t.followUp, time: t.followUpTime || null, fup: true } : null); }
 function calStatus(t) {
   const c = calTarget(t), x = t.calSent;
+  if (t.rep) { // السلسلة: نفس القاعدة والوقت، حتى لو تغيّر تاريخ هالمرة. وقت الصلاة يتسامح فيه 15 دقيقة
+    if (!x) return t.cal === true ? 'stale' : 'none';
+    return x.rule === calRule(t.rep) && !x.time === !c.time && (!c.time || Math.abs(toMin(x.time) - toMin(c.time)) <= (t.pray ? 15 : 0)) ? 'in' : 'stale';
+  }
+  if (x && x.rule) return 'stale';
   if (x) return c && x.date === c.date && (x.time || null) === (c.time || null) ? 'in' : 'stale';
   return t.cal === true ? 'in' : 'none';
 }
+const calRule = r => P.rrule(r) + (r.n > 1 ? ';FROM=' + r.from : ''); // نص القاعدة المحفوظ في calSent، للمقارنة بس
+const calMark = (t, c) => Object.assign({ date: c.date, time: c.time || null }, t.rep ? { rule: calRule(t.rep), txt: repText(t.rep) } : {});
 function calBox(t) {
   const c = calTarget(t);
   if (c && framed) return `<div class="box"><h4>التقويم</h4><p style="margin:0">زر «أضف للتقويم» يشتغل بعد ما تثبّت التطبيق على جوالك. هذي معاينة بس.</p></div>`;
@@ -553,9 +672,9 @@ function calBox(t) {
   const def = c.time ? (t.kind === 'appt' ? '15' : '0') : 'day';
   const tk = c.fup ? 'followUpTime' : 'time';
   return `<div class="box"><h4>${c.fup ? 'تذكير المتابعة في التقويم' : 'التقويم'}</h4>
-    <p>${calStatus(t) === 'stale' ? `تغيّر موعدها بعد ما أضفتها (كانت: ${esc(longDay(t.calSent.date))}${t.calSent.time ? ' ' + t12(t.calSent.time) : ''}). اضغط «أضف للتقويم» عشان تحدّثها.` : t.cal ? 'أضفتها للتقويم قبل. إذا غيّرت الموعد، أضفها مرة ثانية واحذف القديمة من التقويم.' : (c.fup ? `ينضاف تذكير يوم ${esc(rel(c.date))} تتابع فيه مع ${esc(t.waitingOn)}.` : 'أضفها لتقويم الآيفون عشان ينبهك في وقتها.')}</p>
+    <p>${calStatus(t) === 'stale' ? `تغيّر موعدها بعد ما أضفتها ${t.calSent ? `(كانت: ${esc(t.calSent.txt || longDay(t.calSent.date))}${t.calSent.time ? ' ' + t12(t.calSent.time) : ''})` : ''}. اضغط «أضف للتقويم» عشان تحدّثها.` : t.rep ? (calStatus(t) === 'in' ? 'أضفتها للتقويم قبل، وتتكرر فيه لحالها.' : `تنضاف موعد متكرر (${esc(repText(t.rep))}) في تقويم الآيفون.`) : t.cal ? 'أضفتها للتقويم قبل. إذا غيّرت الموعد، أضفها مرة ثانية واحذف القديمة من التقويم.' : (c.fup ? `ينضاف تذكير يوم ${esc(rel(c.date))} تتابع فيه مع ${esc(t.waitingOn)}.` : 'أضفها لتقويم الآيفون عشان ينبهك في وقتها.')}</p>
     <div class="f">${seg('calMode', [['allday', 'كامل اليوم'], ['timed', 'بوقت']], c.time ? 'timed' : 'allday')}</div>
-    ${c.time ? (() => { const tf = `<div class="f"><label for="calT">الوقت</label>${tpField('calT', tk, c.time)}</div>`, tb = tpBox('calT', tk, c.time);
+    ${c.time ? (() => { const tf = `<div class="f"><label for="calT">الوقت${prayTag(t.pray)}</label>${tpField('calT', tk, c.time)}</div>`, tb = tpBox('calT', tk, c.time);
       return c.fup ? tf + tb : `<div class="two">${tf}<div class="f"><label for="calDur">المدة</label><select class="in" id="calDur" data-k="dur">${durs.map(([v, l]) => `<option value="${v}"${(t.dur || 60) === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div></div>${tb}`; })() : ''}
     <div class="f"><label for="calAl">التنبيه</label><select class="in" id="calAl">${opts.map(([v, l]) => `<option value="${v}"${v === def ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
     <button type="button" class="btn pri full" data-act="cal">أضف للتقويم</button>
@@ -568,15 +687,15 @@ $('#edBody').addEventListener('click', e => {
   if (sb && sb.parentElement.dataset.k === 'calMode') {
     const c = calTarget(t); if (!c) return;
     const f = c.fup ? 'followUpTime' : 'time';
-    if (sb.dataset.v === 'timed' && !t[f]) upd(t, { [f]: S.settings.remTime, cal: false });
-    else if (sb.dataset.v === 'allday' && t[f]) upd(t, { [f]: null, cal: false });
+    if (sb.dataset.v === 'timed' && !c.time) setTime(t, f, S.settings.remTime);
+    else if (sb.dataset.v === 'allday' && (c.time || t[f])) setTime(t, f, null);
     render(); return;
   }
   if (sb) { const k = sb.parentElement.dataset.k; upd(t, { [k]: sb.dataset.v }); if (k === 'cat') { setSetting('lastCat', sb.dataset.v); } render(); return; }
   const b = e.target.closest('[data-act]'); if (!b) return;
   const act = b.dataset.act;
   if (act === 'toggle') { toggle(t); hide('#edSheet'); edId = null; return; }
-  if (act === 'del') { confirmBox('تحذف «' + t.title.slice(0, 40) + '»؟', 'احذف').then(ok => { if (ok) del(t); }); return; }
+  if (act === 'del') { confirmBox(delText(t), 'احذف').then(ok => { if (ok) del(t); }); return; }
   if (act === 'copyMsg') return copy(msgFor(t));
   if (act === 'nudged') return nudged(t);
   if (act === 'stepAdd') return addStep(t);
@@ -593,12 +712,15 @@ $('#edBody').addEventListener('change', e => {
   const t = get(edId), k = e.target.dataset.k; if (!t || !k) return;
   let v = e.target.value; if (typeof v === 'string') v = v.trim();
   if (k === 'title') { if (!v) { e.target.value = t.title; return; } upd(t, { title: v }); render(true); return; } // بدون إعادة رسم النافذة عشان ما تضيع الضغطة الجاية
-  if (k === 'dur') { upd(t, { dur: +v || 60 }); render(); return; }
+  if (k === 'dur') { const o = { dur: +v || 60 }; if (t.rep && t.rep.dur) { o.rep = Object.assign({}, t.rep); delete o.rep.dur; } upd(t, o); render(); return; }
+  if (k === 'rep') { setRep(t, v); render(); return; }
   if (k === 'notes') { upd(t, { notes: v }); return; }
-  if (k === 'waitingOn') { upd(t, v ? { waitingOn: v, followUp: t.followUp || P.addWork(T(), 2) } : { waitingOn: null, followUp: null, followUpTime: null }); render(); return; }
+  if (k === 'waitingOn') { const had = !t.date && t.waitingOn; upd(t, v ? { waitingOn: v, followUp: t.rep ? null : t.followUp || P.addWork(T(), 2) } : Object.assign({ waitingOn: null, followUp: null, followUpTime: null }, had ? { pray: null } : {})); if (v && !t.date && t.pray) { t.time = null; prayFix(t); save(); } render(); return; }
 });
 
-dpWire('#edBody', (k, v) => { const t = get(edId); if (!t) return; upd(t, Object.assign({ [k]: v, cal: false }, k === 'followUp' && !v ? { followUpTime: null } : {})); render(); }, renderEd);
+dpWire('#edBody', (k, v) => { const t = get(edId); if (!t) return; if (k === 'time' || k === 'followUpTime') setTime(t, k, v);
+  else { upd(t, Object.assign({ [k]: v }, t.rep ? {} : { cal: false }, k === 'followUp' && !v ? { followUpTime: null, pray: null } : {})); if (prayFix(t)) save(); }
+  render(); }, renderEd);
 
 /* ---------- التقويم ---------- */
 const icsEsc = s => String(s).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
@@ -607,10 +729,14 @@ function fold(line) {
   for (const ch of line) { const b = enc.encode(ch).length; if (n + b > 73) { out += cur + '\r\n '; cur = ''; n = 1; } cur += ch; n += b; }
   return out + cur;
 }
+const TZL = ['BEGIN:VTIMEZONE', 'TZID:Asia/Riyadh', 'BEGIN:STANDARD', 'DTSTART:19700101T000000', 'TZOFFSETFROM:+0300', 'TZOFFSETTO:+0300', 'TZNAME:+03', 'END:STANDARD', 'END:VTIMEZONE'];
 const stamp = d => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
 function vevent(ev) {
   const L = ['BEGIN:VEVENT', 'UID:' + ev.uid, 'DTSTAMP:' + stamp(new Date())];
-  if (ev.time) { const s = new Date(ev.date + 'T' + ev.time + ':00+03:00'); L.push('DTSTART:' + stamp(s), 'DTEND:' + stamp(new Date(s.getTime() + (ev.dur || 60) * 60000))); }
+  if (ev.time && ev.local) { // المتكرر بتوقيت الرياض، عشان يوم التكرار ينحسب صح
+    const e = new Date(new Date(ev.date + 'T' + ev.time + ':00Z').getTime() + (ev.dur || 60) * 60000);
+    L.push('DTSTART;TZID=Asia/Riyadh:' + ev.date.replace(/-/g, '') + 'T' + ev.time.replace(':', '') + '00', 'DTEND;TZID=Asia/Riyadh:' + stamp(e).slice(0, 15));
+  } else if (ev.time) { const s = new Date(ev.date + 'T' + ev.time + ':00+03:00'); L.push('DTSTART:' + stamp(s), 'DTEND:' + stamp(new Date(s.getTime() + (ev.dur || 60) * 60000))); }
   else L.push('DTSTART;VALUE=DATE:' + ev.date.replace(/-/g, ''), 'DTEND;VALUE=DATE:' + P.addDays(ev.date, 1).replace(/-/g, ''));
   if (ev.rrule) L.push('RRULE:' + ev.rrule);
   L.push('SUMMARY:' + icsEsc(ev.title));
@@ -621,6 +747,7 @@ function vevent(ev) {
 function buildICS(ev) { return buildICSAll([ev]); }
 function buildICSAll(evs) {
   const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Mahami//AR', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH'];
+  if (evs.some(ev => ev.time && ev.local)) L.push(...TZL);
   evs.forEach(ev => L.push(...vevent(ev)));
   L.push('END:VCALENDAR');
   return L.map(fold).join('\r\n') + '\r\n';
@@ -641,7 +768,7 @@ async function shareICS(ics, name) {
 }
 function calEvent(t, c, trigger) {
   const desc = [t.waitingOn ? 'بانتظار: ' + t.waitingOn : '', t.notes || '', (t.steps || []).filter(s => !s.done).map(s => '• ' + s.t).join('\n'), 'من تطبيق مهامي'].filter(Boolean).join('\n');
-  return { uid: t.id + (c.fup ? '-fup' : '') + '@mahami', title: (c.fup ? 'متابعة مع ' + t.waitingOn + ': ' : '') + t.title, desc, date: c.date, time: c.time, dur: c.fup ? 15 : (t.dur || 60), trigger };
+  return { uid: t.id + (c.fup ? '-fup' : '') + '@mahami', title: (c.fup ? 'متابعة مع ' + t.waitingOn + ': ' : '') + t.title, desc, date: c.date, time: c.time, dur: c.fup ? 15 : (t.rep && t.rep.dur) || t.dur || 60, trigger };
 }
 function remParts() { const [h, m] = S.settings.remTime.split(':').map(Number); return { h, m, min: h * 60 + m }; }
 function addToCal(t, alert, viaShare) {
@@ -649,8 +776,8 @@ function addToCal(t, alert, viaShare) {
   let trigger;
   if (c.time) trigger = alert === '0' ? 'PT0S' : '-PT' + (+alert || 15) + 'M';
   else { const r = remParts(); trigger = alert === 'before' ? '-PT' + (1440 - r.min) + 'M' : 'PT' + r.h + 'H' + r.m + 'M'; }
-  const ics = buildICS(calEvent(t, c, trigger));
-  upd(t, { cal: true, calSent: { date: c.date, time: c.time || null } }); renderEd(); render();
+  const ics = buildICS(Object.assign(calEvent(t, c, trigger), t.rep ? { rrule: P.rrule(t.rep), local: true } : {}));
+  upd(t, { cal: true, calSent: calMark(t, c) }); renderEd(); render();
   if (viaShare) shareICS(ics, 'mahami-' + t.id); else openICS(ics, 'mahami-' + t.id);
   toast('اضغط «إضافة» في نافذة التقويم');
 }
@@ -859,12 +986,17 @@ function planApprove() {
   const toCal = !!S.settings.planToCal, evs = [];
   R.placed.forEach(f => {
     const t = f.t, d = f.a >= 1440 ? P.addDays(p.date, 1) : p.date, tm = hmOf(f.a);
-    if (f.fup) upd(t, { followUp: d, followUpTime: tm, cal: toCal });
-    else upd(t, { date: d, time: tm, dur: f.dur, cal: toCal });
+    if (t.rep) { // الوقت والمدة لهالمرة بس. وإذا السلسلة في التقويم ما نرسلها، عشان ما تنمسح
+      upd(t, { date: d, time: tm, dur: f.dur, rep: Object.assign({}, t.rep, { dur: t.rep.dur || t.dur || 60 }) });
+      if (toCal && !(t.calSent && t.calSent.rule)) evs.push(Object.assign(calEvent(t, { date: d, time: tm }, t.kind === 'appt' ? '-PT15M' : 'PT0S'), { uid: t.id + '-' + t.rep.cur + '@mahami', dur: f.dur }));
+      return;
+    }
+    if (f.fup) upd(t, { followUp: d, followUpTime: tm, pray: null, cal: toCal });
+    else upd(t, { date: d, time: tm, dur: f.dur, pray: null, cal: toCal });
     if (toCal) { const c = calTarget(t); evs.push(calEvent(t, c, t.kind === 'appt' ? '-PT15M' : 'PT0S')); upd(t, { calSent: { date: c.date, time: c.time || null } }); }
   });
   const n = R.placed.length;
-  if (toCal) {
+  if (evs.length) {
     const ics = buildICSAll(evs); planICS = { D: p.date, ics };
     render(); openICS(ics, 'mahami-plan-' + p.date);
     toast(`انحطت أوقات ${n} مهام ✓ اضغط «إضافة الكل» في نافذة التقويم`);
@@ -886,7 +1018,7 @@ function planAct(act, b, t) {
   if (act === 'planAdd') { p.added.push(t.id); savePlan(); return render(); }
   if (act === 'planTmrw') {
     const d = P.addDays(p.date, 1);
-    if (!t.date && t.waitingOn) upd(t, { followUp: d, cal: false }); else upd(t, { date: d, cal: false });
+    if (!t.date && t.waitingOn) upd(t, { followUp: d, cal: false }); else upd(t, { date: d, cal: false }); if (prayFix(t)) save();
     render(); return toast('انتقلت لـ' + rel(d));
   }
 }
@@ -938,8 +1070,8 @@ function renderSet() {
 $('#setBody').addEventListener('change', e => {
   if (e.target.id === 'impIn') return importBackup(e.target.files && e.target.files[0]);
   const k = e.target.dataset.s; if (k === 'workWords') { setSetting('workWords', e.target.value.trim()); toast('انحفظت الكلمات'); return; }
-  if (k === 'city') { setSetting('city', e.target.value || null); render(); return; }
-  if (k === 'prayerMin' || k === 'breakMin') { const n = Math.round(+e.target.value); if (e.target.value !== '' && n >= 0 && n <= 120) { setSetting(k, n); render(); } else e.target.value = S.settings[k]; return; }
+  if (k === 'city') { setSetting('city', e.target.value || null); prayAll(); render(); return; }
+  if (k === 'prayerMin' || k === 'breakMin') { const n = Math.round(+e.target.value); if (e.target.value !== '' && n >= 0 && n <= 120) { setSetting(k, n); if (k === 'prayerMin') prayAll(); render(); } else e.target.value = S.settings[k]; return; }
   if (k && /^\d{2}:\d{2}$/.test(e.target.value)) { setSetting(k, e.target.value); render(); }
 });
 $('#setBody').addEventListener('click', e => {

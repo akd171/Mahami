@@ -226,3 +226,8 @@ select.chip{appearance:none;-webkit-appearance:none}
 /* الكيبورد مفتوح: نافذة المهمة فوقه */
 .kb #addSheet,.kb #edSheet{top:var(--vt);bottom:auto;height:var(--vh);box-shadow:0 0 0 100vh rgb(0 0 0/.38)}
 .kb #addSheet .panel,.kb #edSheet .panel{height:calc(100% - var(--safeT) - 8px);max-height:none;padding-bottom:24px;animation:none}
+
+/* التكرار والوقت بالصلاة */
+.prayL{font-weight:500;margin-inline-start:4px}
+.small.warn{color:var(--org);margin:0 0 10px}
+.tags+.small.warn{margin:6px 0 0}

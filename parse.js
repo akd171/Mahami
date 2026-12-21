@@ -18,6 +18,90 @@
   const ymd = (y, m, d) => { const x = new Date(Date.UTC(y, m - 1, d)); return (x.getUTCMonth() === m - 1 && x.getUTCDate() === d) ? x.toISOString().slice(0, 10) : null; };
   const nowHM = now => new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now);
 
+  // ---------- التاريخ الهجري (أم القرى، من Intl) ----------
+  let hFmt = null;
+  function hOf(s) {
+    hFmt = hFmt || new Intl.DateTimeFormat('en-u-ca-islamic-umalqura-nu-latn', { timeZone: 'UTC', year: 'numeric', month: 'numeric', day: 'numeric' });
+    const o = {}; hFmt.formatToParts(toD(s)).forEach(x => { o[x.type] = parseInt(x.value, 10); });
+    return { y: o.year, m: o.month, d: o.day };
+  }
+  // أول يوم في الشهر الهجري بالميلادي
+  function hFirst(y, m) {
+    let g = addDays('1979-11-20', Math.round(((y - 1400) * 12 + (m - 1)) * 29.530588) + 14);
+    for (let i = 0; i < 6; i++) { const h = hOf(g), k = (y - h.y) * 12 + (m - h.m); if (!k) return addDays(g, 1 - h.d); g = addDays(g, Math.round(k * 29.53)); }
+    return null;
+  }
+  // d رقم اليوم أو 'last'. null إذا اليوم مو موجود في الشهر
+  function hijriToIso(y, m, d) {
+    if (y < 1300 || y > 1600 || m < 1 || m > 12) return null;
+    const a = hFirst(y, m), z = a && hFirst(m === 12 ? y + 1 : y, m === 12 ? 1 : m + 1); if (!z) return null;
+    const len = diff(z, a); if (d === 'last') return addDays(z, -1);
+    return d >= 1 && d <= len ? addDays(a, d - 1) : null;
+  }
+  function resolveHijri(d, m, y, T) {
+    if (y) return hijriToIso(y, m, d);
+    const ty = hOf(T).y, s = hijriToIso(ty, m, d) || hijriToIso(ty, m, 'last');
+    return hijriToIso(s && diff(s, T) < -30 ? ty + 1 : ty, m, d);
+  }
+
+  // ---------- التكرار ----------
+  // القاعدة: { every: 'day'|'week'|'month'|'year', n, days, dom }، ومنها { from, cur } بالتواريخ
+  const lastDay = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate(); // m من 1 إلى 12
+  const parts = s => s.split('-').map(Number);
+  const mkIso = (y, m, d) => y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+  function monthOcc(r, i) { // الموعد رقم i من شهر البداية
+    const [y, m, d] = parts(r.from), k = m - 1 + i * r.n, yy = y + Math.floor(k / 12), mm = k % 12 + 1, L = lastDay(yy, mm), dom = r.dom || d;
+    return mkIso(yy, mm, dom === 'last' ? L : Math.min(dom, L));
+  }
+  function yearOcc(r, i) { const [y, m, d] = parts(r.from), yy = y + i * r.n; return mkIso(yy, m, Math.min(r.dom && r.dom !== 'last' ? r.dom : d, lastDay(yy, m))); }
+  // أول موعد في d أو بعده
+  function occFrom(r, d) {
+    if (d <= r.from) return r.from;
+    if (r.every === 'day') return addDays(r.from, Math.ceil(diff(d, r.from) / r.n) * r.n);
+    if (r.every === 'week') {
+      const w0 = addDays(r.from, -dow(r.from)), days = r.days && r.days.length ? r.days : [dow(r.from)];
+      for (let x = d, i = 0; i < 7 * r.n + 7; i++, x = addDays(x, 1)) if (Math.floor(diff(x, w0) / 7) % r.n === 0 && days.includes(dow(x))) return x;
+      return null;
+    }
+    const [y, m] = parts(r.from), [y2, m2] = parts(d), f = r.every === 'month' ? monthOcc : yearOcc;
+    let i = Math.max(0, Math.floor((r.every === 'month' ? (y2 - y) * 12 + m2 - m : y2 - y) / r.n));
+    while (f(r, i) < d) i++;
+    return f(r, i);
+  }
+  const nextOcc = (r, d) => occFrom(r, addDays(d, 1));
+  // قاعدة + تاريخ بداية ← قاعدة كاملة، وأول موعد في البداية أو بعدها
+  function mkRep(rule, start) {
+    const r = { every: rule.every, n: rule.n || 1, days: null, dom: null, from: start, cur: start, time: null, missed: 0 };
+    if (r.every === 'week') { r.days = (rule.days && rule.days.length ? rule.days.slice() : [dow(start)]).sort(); for (let i = 0; i < 7 && !r.days.includes(dow(r.from)); i++) r.from = addDays(r.from, 1); }
+    if (r.every === 'month') { r.dom = rule.dom || parts(start)[2]; if (monthOcc(r, 0) < start) r.from = monthOcc({ from: start, n: 1, dom: r.dom }, 1); else r.from = monthOcc(r, 0); }
+    if (r.every === 'year') r.dom = parts(start)[2];
+    r.cur = r.from; return r;
+  }
+  // آخر موعد وصل (اليوم أو قبله) بعد cur، وعدد المواعيد بينهم
+  function rollTo(r, T) {
+    let last = r.cur, k = 0;
+    for (let x = nextOcc(r, r.cur); x && x <= T && k < 5000; x = nextOcc(r, x)) { last = x; k++; }
+    return { last, k };
+  }
+  function rrule(r) {
+    const iv = r.n > 1 ? ';INTERVAL=' + r.n : '', by = d => d === 'last' || d > 28 ? ';BYMONTHDAY=' + [28, 29, 30, 31].filter(x => d === 'last' || x <= d).join(',') + ';BYSETPOS=-1' : ';BYMONTHDAY=' + d;
+    if (r.every === 'day') return 'FREQ=DAILY' + iv;
+    if (r.every === 'week') return 'FREQ=WEEKLY' + iv + ';WKST=SU;BYDAY=' + r.days.map(d => ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'][d]).join(',');
+    if (r.every === 'month') return 'FREQ=MONTHLY' + iv + by(r.dom);
+    const m = parts(r.from)[1]; return 'FREQ=YEARLY' + iv + ';BYMONTH=' + m + (m === 2 && r.dom === 29 ? by(29) : ';BYMONTHDAY=' + r.dom);
+  }
+
+  // ---------- الوقت بالصلاة ----------
+  // p: { k, op, min }، pr: دقايق الأذان { fajr… } أو null، pm: مدة الصلاة ← "HH:MM" أو null
+  function prayTime(p, pr, pm) {
+    if (!p || !pr) return null;
+    const a = pr[p.k === 'jumuah' ? 'dhuhr' : p.k]; if (a == null) return null;
+    let x = p.op === 'before' ? (p.min != null ? a - p.min : Math.floor((a - 30) / 5) * 5)
+      : p.min != null ? a + p.min : p.k === 'jumuah' ? a + 60 : Math.ceil((a + (Number(pm) || 0)) / 5) * 5;
+    x = Math.max(0, Math.min(1435, x));
+    return String(Math.floor(x / 60)).padStart(2, '0') + ':' + String(x % 60).padStart(2, '0');
+  }
+
   // ---------- تطبيع النص مع خريطة المواقع ----------
   const DIAC = /[ً-ْـٰ]/;
   function normalize(src) {
@@ -49,6 +133,21 @@
   ];
   const MONTHS = [['يناير'], ['فبراير', 'فبرير'], ['مارس'], ['ابريل', 'ابريل'], ['مايو', 'ماي'], ['يونيو', 'يونيه'],
     ['يوليو', 'يوليه'], ['اغسطس'], ['سبتمبر'], ['اكتوبر'], ['نوفمبر'], ['ديسمبر', 'دسمبر']];
+  // الأشهر الهجرية بعد التطبيع
+  const HMON = ['محرم', 'صفر', 'ربيع\\s+(?:ال)?اول', 'ربيع\\s+(?:ال)?(?:ثاني|اخر)', 'جماد[يه]?\\s+(?:ال)?اول[يه]?', 'جماد[يه]?\\s+(?:ال)?(?:اخره|اخر|ثانيه|ثاني)',
+    'رجب', 'شعبان', 'رمضان', 'شوال', '(?:ذو|ذي)\\s+القعده', '(?:ذو|ذي)\\s+الحجه'];
+  const HM = '(?:' + HMON.join('|') + ')';
+  const hMonth = w => HMON.findIndex(x => new RegExp('^' + x + '$').test(w)) + 1;
+  const PRAY = { 'فجر': 'fajr', 'ظهر': 'dhuhr', 'عصر': 'asr', 'مغرب': 'maghrib', 'عشاء': 'isha', 'عشا': 'isha' };
+  const PR = 'ال(?:فجر|ظهر|عصر|مغرب|عشاء|عشا)';
+  const PDUR = '(?:\\s+ب\\s*(?:ساعه(?:\\s+(?:ونص|ونصف|وربع))?|ساعتين|(?:نص|نصف|ربع|ثلث)\\s+ساعه|\\d{1,3}\\s*(?:دقيقه|دقايق|دقائق|ساعات)))?';
+  function durOf(s) { // «بعد المغرب بنص ساعه» ← 30، وبدون مدة null
+    const m = /\sب\s*(?:(ساعه(?:\s+(ونص|ونصف|وربع))?)|(ساعتين)|(نص|نصف|ربع|ثلث)\s+ساعه|(\d{1,3})\s*(\S+))$/.exec(s); if (!m) return null;
+    if (m[1]) return 60 + (m[2] ? (m[2] === 'وربع' ? 15 : 30) : 0);
+    if (m[3]) return 120;
+    if (m[4]) return m[4] === 'ربع' ? 15 : m[4] === 'ثلث' ? 20 : 30;
+    return +m[5] * (m[6] === 'ساعات' ? 60 : 1);
+  }
   const NUMW = { 'يوم': 1, 'يومين': 2, 'ثلاث': 3, 'ثلاثه': 3, 'اربع': 4, 'اربعه': 4, 'خمس': 5, 'خمسه': 5, 'سته': 6, 'ست': 6, 'سبع': 7, 'سبعه': 7, 'عشر': 10, 'عشره': 10, 'اسبوع': 7, 'اسبوعين': 14, 'شهر': 30, 'شهرين': 60 };
   const FUT = '(?:\\s+(?:الجاي|الياي|القادم|الجايه|القادمه|اللي جاي))?';
   const PRE = '(?:(?:قبل|يوم|في|على|بتاريخ|تاريخ|خلال|بحدود|حدود|موعدها|موعده|موعد|الموعد)\\s+)*';
@@ -108,7 +207,7 @@
     const used = [];           // [start,end) في النص المطبّع
     const free = (a, b) => used.every(([x, y]) => b <= x || a >= y);
     const take = (a, b) => used.push([a, b]);
-    const res = { kind: 'task', date: null, time: null, followUp: null, priority: 'med', cat: null, waitingOn: null, understood: [] };
+    const res = { kind: 'task', date: null, time: null, followUp: null, priority: 'med', cat: null, waitingOn: null, rep: null, rule: null, pray: null, hijriRep: false, understood: [] };
     const say = s => res.understood.push(s);
 
     function scan(core, fn) {
@@ -132,13 +231,49 @@
     else if (scan('(?:' + HIGH.join('|') + ')(?:\\s+(?:جدا|مره|حيل))?', () => { res.priority = 'high'; })) say('مهمة مهمة');
     if (res.priority === 'med' && /!{2,}/.test(n)) { res.priority = 'high'; say('مهمة مهمة'); }
 
+    // ---------- التكرار ----------
+    let rule = null, dayEnd = -1, hij = false, hijRep = false, pray = null;   // dayEnd: نهاية كلمة اليوم، عشان «بكرة العصر»
+    const DW = '(?:ال)?(?:' + DAYS.flat().join('|') + ')', MU = '(?:شهرين|(?:\\d{1,2}|ثلاث|ثلاثه|اربع|اربعه|خمس|خمسه|ست|سته)\\s+(?:شهور|اشهر|شهر)|شهر)';
+    const num = w => /^\d+$/.test(w) ? +w : NUMW[w];
+    const mN = s => /شهرين/.test(s) ? 2 : (m => m ? num(m[1]) : 1)(/كل\s+(\S+)\s+(?:شهور|اشهر|شهر)/.exec(s));
+    // الرقم هذا وقت («5 العصر») أو تاريخ («27 مارس»)، مو يوم من الشهر؟
+    const notDom = b => new RegExp('^(?::\\d|\\s*(?:ونص|ونصف|وربع|وثلث|الا ربع|الا ثلث|(?:ال)?(?:' + AM + '|' + NOON + '|' + PM + ')|' + MONTHS.flat().join('|') + '|' + HM + ')(?=' + SEP + '|$))').test(n.slice(b));
+    const setDom = (d, k) => { if (d < 1 || d > 31 || !k) return false; rule = { every: 'month', n: k, dom: d }; };
+    const reps = [
+      ['(?:في\\s+)?(?:اخر|نهايه|بنهايه)\\s+(?:يوم\\s+(?:من|في)\\s+)?كل\\s+شهر', () => { rule = { every: 'month', n: 1, dom: 'last' }; }],
+      ['(?:في\\s+)?(?:اول|بدايه|ببدايه)\\s+(?:يوم\\s+(?:من|في)\\s+)?كل\\s+شهر', () => setDom(1, 1)],
+      ['(?:في\\s+)?(?:يوم\\s+\\d{1,2}\\s+(?:من\\s+)?|\\d{1,2}\\s+من\\s+)كل\\s+' + MU, s => setDom(+/\d+/.exec(s)[0], mN(s))],
+      ['كل\\s+' + MU + '\\s+(?:في\\s+)?يوم\\s+\\d{1,2}', (s, a, b) => notDom(b) ? false : setDom(+/\d+$/.exec(s)[0], mN(s))],
+      ['كل\\s+(?:يوم\\s+دوام|ايام\\s+الدوام)', (s, a, b) => { const w = opts.workDays && opts.workDays.length ? opts.workDays : [0, 1, 2, 3, 4]; rule = { every: 'week', n: 1, days: w.slice().sort() }; dayEnd = b; }],
+      ['كل\\s+(?:يوم\\s+)?' + DW + '(?:(?:\\s*[،,]\\s*و?|\\s+و)\\s*(?:كل\\s+)?(?:يوم\\s+)?' + DW + ')*', (s, a, b) => {
+        const ds = new Set(), rx = new RegExp(DAYS.flat().sort((x, y) => y.length - x.length).join('|'), 'g'); let m;
+        while ((m = rx.exec(s))) ds.add(DAYS.findIndex(x => x.includes(m[0])));
+        rule = { every: 'week', n: 1, days: [...ds].sort() }; dayEnd = b;
+      }],
+      ['كل\\s+يوم\\s+\\d{1,2}', (s, a, b) => notDom(b) ? false : setDom(+/\d+$/.exec(s)[0], 1)],
+      ['كل\\s+(?:\\d{1,2}|ثلاث|ثلاثه|اربع|اربعه|خمس|خمسه|ست|سته|سبع|سبعه|عشر|عشره)\\s+(?:ايام|يوم|اسابيع|اسبوع|شهور|اشهر|شهر|سنوات|سنين|سنه)', s => {
+        const m = /كل\s+(\S+)\s+(\S+)/.exec(s), k = num(m[1]); if (!k) return false;
+        rule = { every: /يوم|ايام/.test(m[2]) ? 'day' : /سبوع|سابيع/.test(m[2]) ? 'week' : /شه/.test(m[2]) ? 'month' : 'year', n: k };
+      }],
+      ['كل\\s+(?:يومين|اسبوعين|شهرين|سنتين|يوم|اسبوع|شهر|سنه|عام)', (s, a, b) => {
+        const w = /\S+$/.exec(s)[0]; rule = { every: /^يوم/.test(w) ? 'day' : /^اسب/.test(w) ? 'week' : /^شهر/.test(w) ? 'month' : 'year', n: /ين$/.test(w) ? 2 : 1 };
+        if (rule.every === 'day' && (new RegExp('^\\s+(?:\\d{1,2})\\s+(?:' + MONTHS.flat().join('|') + '|' + HM + ')').test(n.slice(b)))) { rule = null; return false; }
+        if (rule.every === 'day') dayEnd = b;
+      }],
+      ['(?:يوميا|اسبوعيا|شهريا|سنويا)', (s, a, b) => { rule = { every: { 'يوميا': 'day', 'اسبوعيا': 'week', 'شهريا': 'month', 'سنويا': 'year' }[s], n: 1 }; if (rule.every === 'day') dayEnd = b; }],
+      ['كل(?=\\s+(?:\\d{1,2}|اول|اخر|نهايه)\\s+(?:من\\s+)?' + HM + '(?:' + SEP + '|$))', () => { hijRep = true; }]
+    ];
+    for (const [core, fn] of reps) { if (scan(core, fn)) break; }
+    // «بعد صلاة الجمعة» قبل التاريخ، عشان «الجمعة» ما تنحسب تاريخ لحالها
+    scan('(?:بعد|قبل)\\s+صلاه\\s+الجمعه' + PDUR, s => { pray = { k: 'jumuah', op: /^بعد/.test(s) ? 'after' : 'before', min: durOf(s) }; });
+
     // ---------- التاريخ ----------
     let date = null, deadline = false;
     const markDL = s => { if (/^(?:قبل|خلال|بحدود|حدود)/.test(s)) deadline = true; };
     const tries = [
-      [PRE + '(?:و)?(?:بعد بكره|بعد بكرا|بعد باكر|بعد غد|بعد الغد)', s => { markDL(s); date = addDays(T, 2); }],
-      [PRE + '(?:و)?(?:بكره|بكرا|باكر|غدا|بكرى|الغد|غدوه)', s => { markDL(s); date = addDays(T, 1); }],
-      [PRE + '(?:و)?(?:اليوم|الليله|هالليله|هاليوم)', s => { markDL(s); date = T; }],
+      [PRE + '(?:و)?(?:بعد بكره|بعد بكرا|بعد باكر|بعد غد|بعد الغد)', (s, a, b) => { dayEnd = b; markDL(s); date = addDays(T, 2); }],
+      [PRE + '(?:و)?(?:بكره|بكرا|باكر|غدا|بكرى|الغد|غدوه)', (s, a, b) => { dayEnd = b; markDL(s); date = addDays(T, 1); }],
+      [PRE + '(?:و)?(?:اليوم|الليله|هالليله|هاليوم)', (s, a, b) => { dayEnd = b; markDL(s); date = T; }],
       [PRE + 'بعد\\s+(\\d{1,3}|' + Object.keys(NUMW).join('|') + ')(?:\\s+(يوم|ايام|اسبوع|اسابيع|شهر|شهور|اشهر))?', (s, a, b, m) => {
         const mm = /بعد\s+(\S+)(?:\s+(\S+))?$/.exec(s); if (!mm) return false;
         let k = /^\d+$/.test(mm[1]) ? +mm[1] : NUMW[mm[1]]; if (!k) return false;
@@ -160,14 +295,25 @@
         const mi = MONTHS.findIndex(a => a.includes(mm[2])); if (mi < 0) return false;
         const d = resolveDM(+mm[1], mi + 1, mm[3] ? +mm[3] : null, T); if (!d) return false; markDL(s); date = d;
       }],
+      [PRE + '\\d{1,2}\\s+(?:من\\s+)?(?:شهر\\s+)?' + HM + '(?:\\s+\\d{4}(?:\\s*ه)?)?', s => {
+        const mm = new RegExp('(\\d{1,2})\\s+(?:من\\s+)?(?:شهر\\s+)?(' + HM + ')(?:\\s+(\\d{4})(?:\\s*ه)?)?$').exec(s); if (!mm) return false;
+        const d = resolveHijri(+mm[1], hMonth(mm[2]), mm[3] ? +mm[3] : null, T); if (!d) return false; markDL(s); date = d; hij = true;
+      }],
+      [PRE + '(?:اول|اخر|نهايه|بنهايه)\\s+(?:شهر\\s+)?' + HM + '(?:\\s+\\d{4}(?:\\s*ه)?)?', s => {
+        const mm = new RegExp('(\\S+)\\s+(?:شهر\\s+)?(' + HM + ')(?:\\s+(\\d{4})(?:\\s*ه)?)?$').exec(s); if (!mm) return false;
+        const one = mm[1] === 'اول', d = resolveHijri(one ? 1 : 'last', hMonth(mm[2]), mm[3] ? +mm[3] : null, T); if (!d) return false;
+        markDL(s); if (!one) deadline = true; date = d; hij = true;
+      }],
       [PRE + '(\\d{1,2})\\s+شهر\\s+(\\d{1,2})', s => {
         const mm = /(\d{1,2})\s+شهر\s+(\d{1,2})$/.exec(s); const d = resolveDM(+mm[1], +mm[2], null, T); if (!d) return false; markDL(s); date = d;
       }],
       [PRE + '(\\d{1,2})[/\\-](\\d{1,2})(?:[/\\-](\\d{2,4}))?', s => {
         const mm = /(\d{1,2})[/\-](\d{1,2})(?:[/\-](\d{2,4}))?$/.exec(s); let y = mm[3] ? +mm[3] : null; if (y && y < 100) y += 2000;
-        const d = resolveDM(+mm[1], +mm[2], y, T); if (!d) return false; markDL(s); date = d;
+        const h = y >= 1300 && y <= 1600;
+        const d = h ? hijriToIso(y, +mm[2], +mm[1]) : resolveDM(+mm[1], +mm[2], y, T); if (!d) return false; markDL(s); date = d; hij = h;
       }],
-      [PRE + '(?:يوم\\s+)?(?:و)?(?:ب)?(?:ال)?(' + DAYS.flat().join('|') + ')' + FUT, s => {
+      [PRE + '(?:يوم\\s+)?(?:و)?(?:ب)?(?:ال)?(' + DAYS.flat().join('|') + ')' + FUT, (s, a, b) => {
+        dayEnd = b;
         const mm = new RegExp('(' + DAYS.flat().join('|') + ')').exec(s); const w = DAYS.findIndex(a => a.includes(mm[1]));
         markDL(s); date = nextDow(T, w);
       }]
@@ -181,6 +327,16 @@
       if (!hm) return false;
       time = hm;
     });
+    // الوقت بالصلاة، إذا ما فيه ساعة مكتوبة
+    if (time) pray = null;
+    else if (!pray) {
+      const key = s => PRAY[new RegExp('ال(فجر|ظهر|عصر|مغرب|عشاء|عشا)(?=\\s|$)').exec(s)[1]];
+      scan('(?:بعد|قبل)\\s+(?:صلاه\\s+)?' + PR + PDUR, (s, a) => {
+        if (/\d\s*$/.test(n.slice(0, a))) return false; // «3 بعد الظهر» ساعة، مو صلاة
+        pray = { k: key(s), op: /^بعد/.test(s) ? 'after' : 'before', min: durOf(s) };
+      });
+      if (!pray && dayEnd >= 0) scan('(?:صلاه\\s+)?' + PR, (s, a) => { if (a < dayEnd || n.slice(dayEnd, a).trim()) return false; pray = { k: key(s), op: 'after', min: null }; });
+    }
 
     // ---------- بانتظار مين ----------
     function nameAfter(nEnd) {
@@ -223,8 +379,20 @@
     if (waitEnd >= 0) { for (let i = used.length - 1; i >= 0; i--) { if (used[i][1] === waitEnd) { keepRanges.push(used[i]); used.splice(i, 1); break; } } }
 
     // ---------- التاريخ النهائي والمتابعة ----------
-    if (time && !date) date = (time > nowHM(now)) ? T : addDays(T, 1);
-    if (res.waitingOn) {
+    if ((hij || hijRep) && ((rule && (rule.every === 'month' || rule.every === 'year')) || hijRep)) { rule = null; res.hijriRep = true; }
+    const hm0 = nowHM(now), tOn = d => pray ? prayTime(pray, opts.prayers ? opts.prayers(d) : null, opts.prayerMin) : time;
+    const past = d => { const x = tOn(d); return d === T && !!x && x <= hm0; };
+    if (rule) {
+      let r = mkRep(rule, date || T);
+      if (!date && past(r.cur)) r = rule.every === 'day' ? mkRep(rule, addDays(T, 1)) : Object.assign(r, (x => ({ from: x, cur: x }))(nextOcc(r, T)));
+      date = r.cur; r.time = tOn(date); res.rep = r; res.rule = rule;
+    } else if (pray && !date) {
+      if (pray.k === 'jumuah') { date = nextDow(T, 5, true); if (past(date)) date = addDays(T, 7); }
+      else date = past(T) ? addDays(T, 1) : T;
+    }
+    if (time && !date) date = (time > hm0) ? T : addDays(T, 1);
+    if (pray) { time = tOn(date); res.pray = pray; }
+    if (res.waitingOn && !res.rep) {
       if (date && !deadline) { res.followUp = date; date = null; }
       else {
         let f = addWork(T, 2);
@@ -240,8 +408,8 @@
     const toks = n.split(new RegExp(SEP + '+')).filter(Boolean);
     const strip = w => w.replace(/^(?:و|ف)/, '').replace(/^(?:بال|لل)/, 'ال').replace(/^(?:ب|ل)(?=ال)/, '');
     const has = list => toks.some(w => list.includes(w) || list.includes(strip(w)));
-    if (time || has(APPT)) res.kind = 'appt';
-    if (res.waitingOn && !time) res.kind = 'task';
+    if ((time && !pray) || has(APPT)) res.kind = 'appt'; // وقت الصلاة لحاله ما يخليها موعد
+    if (res.waitingOn && !time && !pray) res.kind = 'task';
     let best = null, bestN = 0;
     const extra = (opts.extraWork || []).filter(Boolean);
     const extraN = extra.filter(w => w.includes(' ') ? n.includes(w) : toks.some(t => t === w || strip(t) === w)).length;
@@ -278,6 +446,6 @@
     return String(text || '').split(/\n+/).map(l => l.replace(/^\s*(?:[-•*·▪●]|\d{1,2}[.)\-]|[٠-٩]{1,2}[.)\-])\s*/, '').trim()).filter(Boolean).map(l => parseLine(l, opts));
   }
 
-  const api = { parse, parseLine, parseTime, isoOf, addDays, addWork, diff, dow, toD, thisThursday, nextDow, isWeekend, endOfMonth, nowHM, normalize };
+  const api = { parse, parseLine, parseTime, isoOf, addDays, addWork, diff, dow, toD, thisThursday, nextDow, isWeekend, endOfMonth, nowHM, normalize, hijriToIso, mkRep, nextOcc, rollTo, rrule, prayTime };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.MahamiParse = api;
 })(typeof self !== 'undefined' ? self : this);
