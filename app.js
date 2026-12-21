@@ -163,6 +163,115 @@ const fltOther = (f, n) => f !== 'all' && n ? `<button type="button" class="link
 const fltEmpty = (f, n) => `<div class="empty">ما فيه شي في «${f === 'work' ? 'عمل' : 'شخصي'}» هنا${n ? `<div>${fltOther(f, n)}</div>` : ''}</div>`;
 const seg = (k, opts, val) => `<div class="seg" role="group" data-k="${k}">${opts.map(([v, l]) => `<button type="button" data-v="${esc(v)}" aria-pressed="${v === val}">${esc(l)}</button>`).join('')}</div>`;
 
+/* ---------- التأجيل السريع ---------- */
+let snzId = null; // المهمة اللي صف التأجيل مفتوح تحتها
+const snzBtn = t => t.done || t.kind === 'appt' ? '' : `<button type="button" class="chip" data-act="snz" aria-expanded="${snzId === t.id}">أجّل</button>`;
+function snzRow(t, noSun) {
+  if (snzId !== t.id || t.done || t.kind === 'appt') return '';
+  const Td = T(), tm = P.addDays(Td, 1), sun = P.nextDow(Td, 0), c = (d, l) => `<button type="button" class="chip" data-act="snzTo" data-day="${d}">${l}</button>`;
+  return `<div class="qa snz">${c(tm, 'بكرة')}${noSun || sun === tm ? '' : c(sun, 'الأحد')}${c(P.addDays(Td, 7), 'بعد أسبوع')}<button type="button" class="chip" data-act="snzPick">اختر يوم</button></div>`;
+}
+const snzQA = t => { const b = snzBtn(t); return b ? `<div class="qa">${b}</div>${snzRow(t)}` : ''; };
+const snzKey = t => t.date || !t.waitingOn ? 'date' : 'followUp';
+function snooze(t, d) {
+  const k = snzKey(t), prev = { [k]: t[k] || null, time: t.time || null, followUpTime: t.followUpTime || null }, r = rel(d);
+  t[k] = d; prayFix(t); t.updatedAt = Date.now(); snzId = null; save(); render();
+  toast('تأجلت ' + (/^ال/.test(r) ? 'لل' + r.slice(2) : 'لـ' + r), 'تراجع', () => { const x = get(t.id) || t; Object.assign(x, prev, { updatedAt: Date.now() }); save(); render(); });
+}
+function snzPick(t) {
+  const Td = T(), k = snzKey(t); snzId = null; render(); openEd(t.id);
+  dpId = k === 'date' ? 'eD' : 'eF'; dpMonth = (t[k] && t[k] > Td ? t[k] : Td).slice(0, 7); renderEd();
+  const p = $('#edBody #dpBox'); if (p) p.scrollIntoView({ block: 'nearest' });
+}
+
+/* ---------- أهم 3 اليوم ----------
+   المعتمد محفوظ في المهمة نفسها (topOn, topRank) ويتزامن. والمقترح محلي بس في mahami.top */
+const TKEY = 'mahami.top';
+let topEdit = null; // تاريخ اليوم إذا المستخدم يعدّل بعد الاعتماد
+const fupDue = (t, Td) => !t.date && !!t.waitingOn && !!t.followUp && t.followUp <= Td;
+function topCands() {
+  const Td = T(), g = t => {
+    const hi = t.priority === 'high';
+    if (t.date && t.date <= Td) return hi ? 1 : t.date < Td ? 2 : 3;
+    return fupDue(t, Td) ? 3 : hi && !t.date && !t.waitingOn ? 4 : 0;
+  };
+  return S.tasks.filter(t => !t.done && t.kind !== 'appt').map(t => [g(t), t]).filter(x => x[0])
+    .sort(([a, x], [b, y]) => a - b || prank(x.priority) - prank(y.priority) || (keyDate(x) || '9999').localeCompare(keyDate(y) || '9999') || (x.createdAt || 0) - (y.createdAt || 0)).map(x => x[1]);
+}
+/* المعتمد اليوم. اللي تأجل موعدها ليوم جاي تطلع لحالها */
+function topAgreed() {
+  const Td = T();
+  return S.tasks.filter(t => t.topOn === Td && (t.done || !(keyDate(t) > Td))).sort((a, b) => (a.topRank || 9) - (b.topRank || 9) || (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 3);
+}
+const setDraft = ids => { try { if (ids) localStorage.setItem(TKEY, JSON.stringify({ date: T(), ids })); else localStorage.removeItem(TKEY); } catch (e) {} };
+function topState() {
+  const Td = T(), ok = topAgreed(), edit = topEdit === Td;
+  if (ok.length && !edit) return { ok: true, items: ok, cands: [] };
+  const cands = topCands(), pool = new Map([...cands, ...(edit ? ok : [])].map(t => [t.id, t]));
+  let d = null; try { d = JSON.parse(localStorage.getItem(TKEY)); } catch (e) {}
+  let items = d && d.date === Td && Array.isArray(d.ids) ? [...new Set(d.ids)].map(id => pool.get(id)).filter(Boolean).slice(0, 3) : [];
+  if (!items.length) items = cands.slice(0, 3);
+  return { ok: false, items, cands };
+}
+const topName = n => n === 1 ? 'أهم مهمة اليوم' : n === 2 ? 'أهم مهمتين اليوم' : `أهم ${n} اليوم`;
+function topSec(st) {
+  const n = st.items.length; if (!n) return '';
+  const spare = st.cands.some(c => !st.items.includes(c));
+  const qa = t => {
+    if (t.done) return '';
+    const c = snzBtn(t) + (st.ok ? '' : (spare ? '<button type="button" class="chip" data-act="topSwap">بدّل</button>' : '') + (n > 1 ? '<button type="button" class="chip" data-act="topDel" aria-label="شيلها من أهم اليوم">×</button>' : '')) +
+      (t.waitingOn ? '<button type="button" class="chip" data-act="copyMsg">انسخ رسالة تذكير</button>' : '');
+    return (c ? `<div class="qa">${c}</div>` : '') + snzRow(t);
+  };
+  const head = st.ok ? `${topName(n)} <span class="n">أنجزت ${st.items.filter(t => t.done).length} من ${n}</span><button type="button" class="link topEd" data-act="topEdit">عدّل</button>` : 'مقترح: ' + topName(n);
+  return `<section class="topS"><h3>${head}</h3>${list(st.items, { qa })}${st.ok ? '' : `<div class="qa">${n < 3 && spare ? '<button type="button" class="btn" data-act="topAdd">+ أضف</button>' : ''}<button type="button" class="btn pri" data-act="topOk">اعتمد</button></div>`}</section>`;
+}
+function topAct(act, t) {
+  const st = topState(), ids = st.items.map(x => x.id), free = st.cands.filter(c => !ids.includes(c.id));
+  snzId = null;
+  if (act === 'topEdit') { topEdit = T(); setDraft(ids); return render(); }
+  if (act === 'topAdd') { if (free[0] && ids.length < 3) setDraft(ids.concat(free[0].id)); return render(); }
+  if (act === 'topOk') {
+    const Td = T(), now = Date.now();
+    S.tasks.forEach(x => {
+      const i = ids.indexOf(x.id), on = i < 0 ? null : Td, rk = i < 0 ? null : i + 1;
+      if (i < 0 ? x.topOn === Td : x.topOn !== on || x.topRank !== rk) { x.topOn = on; x.topRank = rk; x.updatedAt = now; }
+    });
+    topEdit = null; setDraft(null); save(); render(); return toast('اعتمدت ' + topName(ids.length) + ' ✓');
+  }
+  const i = t ? ids.indexOf(t.id) : -1; if (i < 0) return;
+  if (act === 'topDel' && ids.length > 1) ids.splice(i, 1);
+  if (act === 'topSwap') { // اللي بعدها في الترتيب، وبعد آخر وحدة ترجع للأولى
+    const C = st.cands, k = C.indexOf(t);
+    for (let j = 1; j <= C.length; j++) { const c = C[(k + j + C.length) % C.length]; if (!ids.includes(c.id)) { ids[i] = c.id; break; } }
+  }
+  setDraft(ids); render();
+}
+
+/* ---------- ملخص الأسبوع ---------- */
+let sumF = 'work';
+function sumText(f) {
+  const Td = T(), ws = P.addDays(Td, -P.dow(Td)), we = P.addDays(ws, 6), nws = P.addDays(ws, 7), nwe = P.addDays(ws, 13);
+  const dm = d => gfmt(d, { day: 'numeric', month: 'long' }), A = S.tasks.filter(t => fltMatch(t, f)), done = new Map(), next = [];
+  A.filter(t => t.done && t.doneAt && P.isoOf(new Date(t.doneAt)) >= ws).sort((a, b) => a.doneAt - b.doneAt).forEach(t => {
+    const m = /^(.+)-\d{4}-\d\d-\d\d$/.exec(t.id), k = m ? m[1] : t.id, x = done.get(k) || { n: 0 };
+    x.n++; x.title = t.title; done.set(k, x);
+  });
+  A.filter(t => !t.done).forEach(t => {
+    const inW = d => d && d >= nws && d <= nwe, ds = [keyDate(t)];
+    if (t.rep) { const b = P.addDays(nws, -1); ds.push(P.nextOcc(t.rep, t.rep.cur > b ? t.rep.cur : b)); } // مرتها في الأسبوع الجاي، حتى لو الحالية هالأسبوع
+    const d = ds.filter(inW).sort()[0]; if (d) next.push({ d, t });
+  });
+  next.sort((a, b) => a.d.localeCompare(b.d) || (a.t.time || '99').localeCompare(b.t.time || '99') || prank(a.t.priority) - prank(b.t.priority));
+  const times = n => n === 1 ? '' : n === 2 ? ' (مرتين)' : ` (${n} ${n <= 10 ? 'مرات' : 'مرة'})`, L = a => a.length ? a.map(x => '• ' + x).join('\n') : 'ما فيه';
+  return `ملخص الأسبوع: ${ws.slice(0, 7) === we.slice(0, 7) ? +ws.slice(8) : dm(ws)} – ${dm(we)}\n\nأنجزت:\n${L([...done.values()].map(x => x.title + times(x.n)))}\n\nخطة الأسبوع الجاي:\n${L(next.map(x => x.t.title + ' – ' + wd(x.d)))}`;
+}
+function renderSum() {
+  $('#sumBody').innerHTML = `<div class="f">${seg('sumF', [['work', 'عمل'], ['personal', 'شخصي'], ['all', 'الكل']], sumF)}</div>
+    <div class="f"><label for="sumT">تقدر تعدّل النص قبل النسخ</label><textarea class="in" id="sumT" rows="13">${esc(sumText(sumF))}</textarea></div>
+    <button type="button" class="btn pri full" data-act="sumCopy">انسخ</button>`;
+}
+
 /* ---------- الشاشات ---------- */
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const standalone = window.navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
@@ -185,8 +294,9 @@ function vToday() {
   if (isIOS && !standalone && !framed && !S.settings.installHidden) h += `<div class="banner"><span>ثبّته على جوالك: زر المشاركة ثم «إضافة إلى الشاشة الرئيسية».</span><button type="button" data-act="hideInstall">تم</button></div>`;
   const lb = S.settings.lastBackup;
   if (!framed && S.tasks.length >= 5 && (!lb || Date.now() - lb > 30 * 864e5)) h += `<div class="banner"><span>${lb ? 'مر شهر على آخر نسخة احتياطية.' : 'ما سويت نسخة احتياطية للحين.'}</span><button type="button" data-act="backup">صدّر نسخة</button></div>`;
-  h += sec('متأخرة', late, null, 'late') + sec('مواعيد اليوم', appts, { noDate: true }) + sec('مطلوبة اليوم', due, { noDate: true }) +
-    sec('تابع اليوم', fups, { noFup: true, qa: waitQA }) + sec('بكرة وبعده', soon) + sec('مهمة وبدون موعد', hiNo);
+  const st = topState(), rest = a => a.filter(t => !st.items.includes(t)); // اللي في «أهم 3» ما تتكرر تحت
+  h += topSec(st) + sec('متأخرة', rest(late), { qa: snzQA }, 'late') + sec('مواعيد اليوم', appts, { noDate: true }) + sec('مطلوبة اليوم', rest(due), { noDate: true, qa: snzQA }) +
+    sec('تابع اليوم', rest(fups), { noFup: true, qa: waitQA }) + sec('بكرة وبعده', soon) + sec('مهمة وبدون موعد', rest(hiNo));
   if (!S.tasks.length) h += `<div class="empty"><b>أهلاً</b>اضغط «أضف» تحت واكتب أي مهمة أو موعد بكلامك العادي، ولو كذا وحدة مرة وحدة، كل وحدة في سطر.</div>`;
   else if (hid) h += fltEmpty(f, other);
   else if (!n && !soon.length && !hiNo.length) h += `<div class="empty"><b>يومك فاضي</b>شوف «القادم» أو «الكل» لباقي المهام.</div>`;
@@ -315,9 +425,10 @@ function vReview() {
   const wait = L.filter(t => t.waitingOn).sort((a, b) => (a.followUp || '9999').localeCompare(b.followUp || '9999'));
   const nextW = L.filter(t => { const k = keyDate(t); return k && k >= nws && k <= nwe; }).sort(sortT);
   const sun = P.nextDow(Td, 0);
-  const lateQA = () => `<div class="qa"><button type="button" class="chip" data-act="toSun">انقلها للأحد</button><button type="button" class="chip" data-act="del">احذفها</button></div>`;
+  const lateQA = t => `<div class="qa"><button type="button" class="chip" data-act="toSun">انقلها للأحد</button><button type="button" class="chip" data-act="del">احذفها</button>${snzBtn(t)}</div>${snzRow(t, true)}`;
   let h = `<p class="small" style="margin:2px 0 8px">أسبوع ${esc(gfmt(ws, { day: 'numeric', month: 'long' }))} – ${esc(gfmt(we, { day: 'numeric', month: 'long' }))}</p>
-    <div class="stats"><div class="stat"><b>${doneW.length}</b><span>أنجزت</span></div><div class="stat${late.length ? ' red' : ''}"><b>${late.length}</b><span>متأخرة</span></div><div class="stat"><b>${wait.length}</b><span>بانتظار</span></div><div class="stat"><b>${nextW.length}</b><span>قادمة</span></div></div>`;
+    <div class="stats"><div class="stat"><b>${doneW.length}</b><span>أنجزت</span></div><div class="stat${late.length ? ' red' : ''}"><b>${late.length}</b><span>متأخرة</span></div><div class="stat"><b>${wait.length}</b><span>بانتظار</span></div><div class="stat"><b>${nextW.length}</b><span>قادمة</span></div></div>
+    <button type="button" class="btn full" data-act="sum" style="margin-top:6px">ملخص الأسبوع</button>`;
   if (late.length) h += `<section><h3 class="late">متأخرة، قرّر فيها <span class="n">${late.length}</span></h3>${list(late, { qa: lateQA })}${late.length > 1 ? `<div class="qa"><button type="button" class="btn" data-act="allToSun">انقل كل المتأخر ليوم الأحد ${esc(gfmt(sun, { day: 'numeric', month: 'long' }))}</button></div>` : ''}</section>`;
   h += sec('بانتظار طرف آخر', wait, { qa: waitQA }) + sec('الأسبوع الجاي', nextW);
   if (doneW.length) h += `<section><details><summary>أنجزتها هذا الأسبوع (${doneW.length})</summary>${list(doneW)}</details></section>`;
@@ -345,7 +456,7 @@ function render(keepEd) {
   d2.textContent = nW; d2.classList.toggle('on', nW > 0);
   if (edId && keepEd !== true && !$('#edSheet').hidden) renderEd();
 }
-function go(t) { tab = t; dpId = null; try { history.replaceState(null, '', '#' + t); } catch (e) {} render(); window.scrollTo(0, 0); }
+function go(t) { tab = t; dpId = null; snzId = null; topEdit = null; try { history.replaceState(null, '', '#' + t); } catch (e) {} render(); window.scrollTo(0, 0); }
 document.querySelector('.tabs').addEventListener('click', e => { const b = e.target.closest('button[data-tab]'); if (b) go(b.dataset.tab); });
 window.addEventListener('scroll', () => $('.top').classList.toggle('shadow', window.scrollY > 4), { passive: true });
 
@@ -363,6 +474,7 @@ function doneRep(t) {
   const c = Object.assign(JSON.parse(JSON.stringify(t)), { id, rep: null, done: true, doneAt: now, cal: false, calSent: null, updatedAt: Math.max(now, (S.deleted[id] || 0) + 1) });
   delete S.deleted[id]; S.tasks = S.tasks.filter(x => x.id !== id); S.tasks.push(c);
   repTo(t, P.nextOcc(t.rep, t.rep.cur > Td ? t.rep.cur : Td));
+  if (t.topOn) { t.topOn = null; t.topRank = null; } // الاعتماد راح للنسخة المنجزة
   t.rep.missed = 0; t.nudges = 0; (t.steps || []).forEach(x => { x.done = false; }); t.updatedAt = now;
   save(); render();
   toast('تم ✓ المرة الجاية ' + rel(t.date), 'تراجع', () => {
@@ -392,15 +504,16 @@ function msgFor(t) {
   const person = name && !/^[a-z0-9 ]+$/i.test(name) && (!/^ال/.test(name) || /^(?:المهندس|الدكتور|الأستاذ|الاستاذ|الأخ|الاخ|الأخت|الاخت|الشيخ)/.test(name));
   return `السلام عليكم${person ? ' ' + name : ''}،\nحبيت أتابع معك بخصوص ${topicOf(t)}.\nإذا فيه أي تحديث أكون شاكر لك.`;
 }
-function copy(text) {
+function copy(text, msg) {
+  msg = msg || 'نسخت الرسالة، الصقها في الواتساب أو الإيميل';
   let done = false;
-  try { if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(() => toast('نسخت الرسالة، الصقها في الواتساب أو الإيميل'), () => fallback()); done = true; } } catch (e) {}
+  try { if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(() => toast(msg), () => fallback()); done = true; } } catch (e) {}
   if (!done) fallback();
   function fallback() {
     const ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;top:0;opacity:0';
     document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, 99999);
     let ok = false; try { ok = document.execCommand('copy'); } catch (e) {} ta.remove();
-    toast(ok ? 'نسخت الرسالة، الصقها في الواتساب أو الإيميل' : 'ما قدرت أنسخ تلقائياً');
+    toast(ok ? msg : 'ما قدرت أنسخ تلقائياً');
   }
 }
 
@@ -418,6 +531,11 @@ $('#view').addEventListener('click', e => {
     late.forEach(x => { x.date = sun; x.cal = false; prayFix(x); x.updatedAt = Date.now(); }); save(); render();
     return toast(`انتقلت ${late.length} للأحد`, 'تراجع', () => { prev.forEach(([o, d]) => { const x = get(o.id) || o; x.date = d; prayFix(x); x.updatedAt = Date.now(); }); save(); render(); });
   }
+  if (act === 'snz' && t) { snzId = snzId === t.id ? null : t.id; return render(); }
+  if (act === 'snzTo' && t) return snooze(t, b.dataset.day);
+  if (act === 'snzPick' && t) return snzPick(t);
+  if (/^top/.test(act)) return topAct(act, t);
+  if (act === 'sum' && sumEl) { sumF = 'work'; renderSum(); show('#sumSheet'); $('#sumSheet .panel').scrollTop = 0; return; }
   if (act === 'hideInstall') { S.settings.installHidden = true; save(); return render(); }
   if (act === 'backup') return exportBackup();
   if (act === 'calReview') return calReview();
@@ -447,6 +565,12 @@ $('#view').addEventListener('click', e => {
   $('#allList').innerHTML = allList();
 });
 
+const sumEl = $('#sumSheet');
+if (sumEl) sumEl.addEventListener('click', e => {
+  const sb = e.target.closest('.seg button'); if (sb) { sumF = sb.dataset.v; return renderSum(); }
+  if (e.target.closest('[data-act="sumCopy"]')) copy($('#sumT').value, 'نسخت الملخص ✓');
+});
+
 /* ---------- الأوراق ---------- */
 function show(sel) { const el = $(sel); el.hidden = false; document.body.style.overflow = 'hidden'; }
 function hide(sel) { $(sel).hidden = true; if ([...document.querySelectorAll('.sheet')].every(s => s.hidden)) document.body.style.overflow = ''; }
@@ -458,7 +582,7 @@ document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; cons
 /* لما يطلع الكيبورد: نافذة المهمة تاخذ المساحة اللي فوقه بس، والخانة اللي تكتب فيها تطلع فوق */
 const vv = window.visualViewport;
 let kbOn = false;
-const typing = () => { const a = document.activeElement; return a && a.matches && a.matches('#addSheet textarea, #addSheet input, #edSheet textarea, #edSheet input') ? a : null; };
+const typing = () => { const a = document.activeElement; return a && a.matches && a.matches('#addSheet textarea, #addSheet input, #edSheet textarea, #edSheet input, #sumSheet textarea') ? a : null; };
 function fieldUp() {
   const a = typing(); if (!kbOn || !a) return;
   const p = a.closest('.panel'), box = a.closest('.f') || a;

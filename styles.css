@@ -224,10 +224,21 @@ select.chip{appearance:none;-webkit-appearance:none}
 .busy .dpF{flex:1}
 
 /* الكيبورد مفتوح: نافذة المهمة فوقه */
-.kb #addSheet,.kb #edSheet{top:var(--vt);bottom:auto;height:var(--vh);box-shadow:0 0 0 100vh rgb(0 0 0/.38)}
-.kb #addSheet .panel,.kb #edSheet .panel{height:calc(100% - var(--safeT) - 8px);max-height:none;padding-bottom:24px;animation:none}
+.kb #addSheet,.kb #edSheet,.kb #sumSheet{top:var(--vt);bottom:auto;height:var(--vh);box-shadow:0 0 0 100vh rgb(0 0 0/.38)}
+.kb #addSheet .panel,.kb #edSheet .panel,.kb #sumSheet .panel{height:calc(100% - var(--safeT) - 8px);max-height:none;padding-bottom:24px;animation:none}
 
 /* التكرار والوقت بالصلاة */
 .prayL{font-weight:500;margin-inline-start:4px}
 .small.warn{color:var(--org);margin:0 0 10px}
 .tags+.small.warn{margin:6px 0 0}
+
+/* أهم 3 اليوم والتأجيل */
+.topS{background:var(--card);border-radius:18px;padding:14px 14px 16px}
+.topS .it:last-child{border-bottom:0}
+.topS h3{color:var(--ink);align-items:center}
+.topS h3 .n{color:var(--mute)}
+.topEd{margin-inline-start:auto}
+.topS>.qa{margin-top:10px}
+.topS>.qa .btn{flex:1}
+.snz{padding:8px;background:var(--field);border-radius:12px}
+#sumT{line-height:1.7}
