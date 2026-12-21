@@ -206,13 +206,22 @@ select.chip{appearance:none;-webkit-appearance:none}
 
 /* اختيار التاريخ */
 .dpF{position:relative}
-.dpB{text-align:start;padding-inline-end:44px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dpB{text-align:start;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dpB.hasX{padding-inline-end:44px}
 .dpB.none{color:var(--mute)}
 .dpX{position:absolute;inset-inline-end:0;top:0;width:44px;height:100%;background:none;border:0;color:var(--mute);font-size:22px;line-height:1}
 .dp .calHead{margin:0 0 6px}
 .dp .calHead h4{margin:0}
 .dp .cd{min-height:42px;padding:0;align-content:center}
 .dp .cd.on{background:var(--ink);color:var(--bg)}
+/* اختيار الوقت */
+.tp h4{margin:10px 0 4px;font-size:13px;color:var(--mute)}
+.tp .calG{grid-template-columns:repeat(6,minmax(0,1fr))}
+.tp .cd:disabled{opacity:.35}
+.tpAp{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.tpAp .cd:not(.on){background:var(--bg)}
+.tp .btn{margin-top:12px}
+.busy .dpF{flex:1}
 
 /* الكيبورد مفتوح: نافذة المهمة فوقه */
 .kb #addSheet,.kb #edSheet{top:var(--vt);bottom:auto;height:var(--vh);box-shadow:0 0 0 100vh rgb(0 0 0/.38)}

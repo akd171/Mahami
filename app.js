@@ -272,7 +272,7 @@ function render(keepEd) {
   d2.textContent = nW; d2.classList.toggle('on', nW > 0);
   if (edId && keepEd !== true && !$('#edSheet').hidden) renderEd();
 }
-function go(t) { tab = t; try { history.replaceState(null, '', '#' + t); } catch (e) {} render(); window.scrollTo(0, 0); }
+function go(t) { tab = t; dpId = null; try { history.replaceState(null, '', '#' + t); } catch (e) {} render(); window.scrollTo(0, 0); }
 document.querySelector('.tabs').addEventListener('click', e => { const b = e.target.closest('button[data-tab]'); if (b) go(b.dataset.tab); });
 window.addEventListener('scroll', () => $('.top').classList.toggle('shadow', window.scrollY > 4), { passive: true });
 
@@ -369,7 +369,7 @@ document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; cons
 /* لما يطلع الكيبورد: نافذة المهمة تاخذ المساحة اللي فوقه بس، والخانة اللي تكتب فيها تطلع فوق */
 const vv = window.visualViewport;
 let kbOn = false;
-const typing = () => { const a = document.activeElement; return a && a.matches && a.matches('#addSheet textarea, #addSheet input:not([type="time"]), #edSheet textarea, #edSheet input:not([type="time"])') ? a : null; };
+const typing = () => { const a = document.activeElement; return a && a.matches && a.matches('#addSheet textarea, #addSheet input, #edSheet textarea, #edSheet input') ? a : null; };
 function fieldUp() {
   const a = typing(); if (!kbOn || !a) return;
   const p = a.closest('.panel'), box = a.closest('.f') || a;
@@ -407,7 +407,7 @@ $('#toastA').addEventListener('click', () => { const f = toastFn; toastFn = null
    بدل نافذة التاريخ حقت الآيفون: هي تعبّي تاريخ اليوم من نفسها أول ما تنفتح، وما تخلّيك تمسح التاريخ */
 let dpId = null, dpMonth = null;
 const dpText = d => gfmt(d, Object.assign({ day: 'numeric', month: 'long' }, d.slice(0, 4) === T().slice(0, 4) ? {} : { year: 'numeric' }));
-const dpField = (id, k, v) => `<div class="dpF"><button type="button" class="in dpB${v ? '' : ' none'}" id="${id}" data-dp="open" data-k="${k}" data-val="${esc(v || '')}" aria-expanded="${dpId === id}">${v ? esc(dpText(v)) : 'بدون تاريخ'}</button>${v ? `<button type="button" class="dpX" data-dp="clear" data-k="${k}" aria-label="شيل التاريخ">×</button>` : ''}</div>`;
+const dpField = (id, k, v) => `<div class="dpF"><button type="button" class="in dpB${v ? ' hasX' : ' none'}" id="${id}" data-dp="open" data-k="${k}" data-val="${esc(v || '')}" aria-expanded="${dpId === id}">${v ? esc(dpText(v)) : 'بدون تاريخ'}</button>${v ? `<button type="button" class="dpX" data-dp="clear" data-k="${k}" aria-label="شيل التاريخ">×</button>` : ''}</div>`;
 function dpCal(id, k, v) {
   if (dpId !== id) return '';
   const Td = T(), first = dpMonth + '-01', last = P.endOfMonth(first);
@@ -415,16 +415,42 @@ function dpCal(id, k, v) {
   for (let d = first; d <= last; d = P.addDays(d, 1)) c += `<button type="button" class="cd${d === Td ? ' today' : ''}${d === v ? ' on' : ''}" data-dp="day" data-k="${k}" data-day="${d}" aria-label="${esc(longDay(d))}" aria-pressed="${d === v}"><span>${+d.slice(8)}</span></button>`;
   return `<div class="box dp" id="dpBox"><div class="calHead"><h4>${esc(gfmt(first, { month: 'long', year: 'numeric' }))}</h4><div class="calNav"><button type="button" class="chip" data-dp="prev" aria-label="الشهر اللي قبل">›</button><button type="button" class="chip" data-dp="next" aria-label="الشهر اللي بعد">‹</button></div></div><div class="calG">${calWds}${c}</div></div>`;
 }
+/* الوقت بنفس الطريقة: الضغط على الساعة أو الدقايق يحفظ على طول، والفتح لحاله ما يغيّر شي */
+let tpAp = null;
+const tpField = (id, k, v, o) => { o = o || {}; return `<div class="dpF"><button type="button" class="in dpB${v ? (o.x ? ' hasX' : '') : ' none'}" id="${id}" data-dp="topen" data-k="${k}"${o.lbl ? ` aria-label="${o.lbl}${v ? ' ' + t12(v) : ''}"` : ''} aria-expanded="${dpId === id}">${v ? t12(v) : (o.none || 'بدون وقت')}</button>${v && o.x ? `<button type="button" class="dpX" data-dp="clear" data-k="${k}" aria-label="شيل الوقت">×</button>` : ''}</div>`; };
+function tpBox(id, k, v) {
+  if (dpId !== id) return '';
+  const [H, M] = v ? v.split(':').map(Number) : [null, null], ap = v ? (H < 12 ? 'am' : 'pm') : tpAp;
+  const bt = (part, n, txt, on, lbl) => `<button type="button" class="cd${on ? ' on' : ''}" data-dp="tset" data-k="${k}" data-val="${esc(v || '')}" data-part="${part}" data-n="${n}" aria-label="${lbl}" aria-pressed="${on}"${part === 'm' && !v ? ' disabled' : ''}><span>${txt}</span></button>`;
+  const hs = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(h => bt('h', h, h, v != null && v !== '' && (H % 12 || 12) === h, 'الساعة ' + h)).join('');
+  const ms = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55].map(m => { const x = String(m).padStart(2, '0'); return bt('m', m, x, M === m, 'الدقيقة ' + x); }).join('');
+  return `<div class="box dp tp" id="dpBox"><div class="tpAp">${bt('ap', 'am', 'صباحاً', ap === 'am', 'صباحاً')}${bt('ap', 'pm', 'مساءً', ap === 'pm', 'مساءً')}</div>
+    <h4>الساعة</h4><div class="calG">${hs}</div><h4>الدقايق</h4><div class="calG">${ms}</div>
+    <button type="button" class="btn full" data-dp="tclose">تم</button></div>`;
+}
+/* ترجع الوقت الجديد "HH:MM"، أو null إذا للحين ما اختار ساعة */
+function tpNext(v, part, n) {
+  if (part === 'ap' && !v) { tpAp = n; return null; }
+  const [H, M] = v ? v.split(':').map(Number) : [null, 0];
+  if (part === 'm') return v ? v.slice(0, 3) + String(n).padStart(2, '0') : null;
+  const h12 = (part === 'h' ? +n : H) % 12;
+  // بدون صباح أو مساء: من 1 إلى 6 و12 مساءً، والباقي صباحاً (نفس قاعدة الإضافة بالكلام)
+  const pm = part === 'ap' ? n === 'pm' : v ? H >= 12 : tpAp ? tpAp === 'pm' : h12 <= 6;
+  return String(h12 + (pm ? 12 : 0)).padStart(2, '0') + ':' + String(M).padStart(2, '0');
+}
 /* set(k, v) يحفظ القيمة، وdraw يعيد الرسم */
 function dpWire(box, set, draw) {
   $(box).addEventListener('click', e => {
     const b = e.target.closest('[data-dp]'); if (!b) return;
-    const { dp, k, day, val } = b.dataset, id = b.id;
+    const { dp, k, day, val, part, n } = b.dataset, id = b.id;
     const a = document.activeElement; if (a && a !== b && /^(INPUT|TEXTAREA)$/.test(a.tagName)) a.blur(); // يحفظ اللي انكتب ويسكّر الكيبورد
     if (dp === 'open') { if (dpId === id) dpId = null; else { dpId = id; dpMonth = (val || T()).slice(0, 7); } draw(); }
     else if (dp === 'prev' || dp === 'next') { const [y, m] = dpMonth.split('-').map(Number); dpMonth = new Date(Date.UTC(y, m - 1 + (dp === 'prev' ? -1 : 1), 1)).toISOString().slice(0, 7); draw(); }
+    else if (dp === 'topen') { tpAp = null; dpId = dpId === id ? null : id; draw(); }
+    else if (dp === 'tset') { const v = tpNext(val, part, n); if (v) set(k, v); else draw(); }
+    else if (dp === 'tclose') { dpId = null; draw(); }
     else { dpId = null; set(k, dp === 'day' ? day : null); }
-    const p = $('#dpBox'); if (p && dp === 'open') p.scrollIntoView({ block: 'nearest' });
+    const p = $(box + ' #dpBox'); if (p && (dp === 'open' || dp === 'topen')) p.scrollIntoView({ block: 'nearest' });
   });
 }
 
@@ -457,8 +483,8 @@ function renderPrev() {
   box.innerHTML = `<div class="pv"><p class="small" style="margin:0 0 2px">بتنحفظ كذا:</p><div class="ti">${esc(it.title)}</div>
     <div class="f">${seg('kind', [['task', 'مهمة'], ['appt', 'موعد']], it.kind)}</div>
     <div class="two"><div class="f"><label for="pD">التاريخ</label>${dpField('pD', 'date', it.date)}</div>
-    <div class="f"><label for="pT">الوقت</label><input type="time" class="in" id="pT" data-k="time" value="${it.time || ''}"></div></div>
-    ${dpCal('pD', 'date', it.date)}
+    <div class="f"><label for="pT">الوقت</label>${tpField('pT', 'time', it.time, { x: 1 })}</div></div>
+    ${dpCal('pD', 'date', it.date)}${tpBox('pT', 'time', it.time)}
     ${it.date ? `<p class="small" style="margin:-8px 0 12px">${esc(longDay(it.date))}${it.time ? ' · ' + t12(it.time) : ''} · ${esc(hijri(it.date))}</p>` : ''}
     <div class="f"><span class="lb">الأهمية</span>${seg('priority', [['high', 'عالية'], ['med', 'عادية'], ['low', 'منخفضة']], it.priority)}</div>
     <div class="f"><span class="lb">المجال</span>${seg('cat', CATS.map(c => [c, c]), it.cat)}</div>
@@ -495,8 +521,8 @@ function renderEd() {
     <div class="f"><label for="eTi">المهمة</label><textarea class="in" id="eTi" data-k="title" rows="2">${esc(t.title)}</textarea></div>
     <div class="f"><span class="lb">النوع</span>${seg('kind', [['task', 'مهمة'], ['appt', 'موعد']], t.kind)}</div>
     <div class="two"><div class="f"><label for="eD">التاريخ</label>${dpField('eD', 'date', t.date)}</div>
-      <div class="f"><label for="eT">الوقت</label><input type="time" class="in" id="eT" data-k="time" value="${t.time || ''}"></div></div>
-    ${dpCal('eD', 'date', t.date)}
+      <div class="f"><label for="eT">الوقت</label>${tpField('eT', 'time', t.time, { x: 1 })}</div></div>
+    ${dpCal('eD', 'date', t.date)}${tpBox('eT', 'time', t.time)}
     ${t.date ? `<p class="small" style="margin:-8px 0 12px">${esc(longDay(t.date))} · ${esc(hijri(t.date, { year: 'numeric' }))}</p>` : ''}
     ${t.time ? `<div class="f"><label for="eDur">المدة</label><select class="in" id="eDur" data-k="dur">${durs.map(([v, l]) => `<option value="${v}"${(t.dur || 60) === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>` : ''}
     <div class="f"><span class="lb">الأهمية</span>${seg('priority', [['high', 'عالية'], ['med', 'عادية'], ['low', 'منخفضة']], t.priority)}</div>
@@ -529,8 +555,8 @@ function calBox(t) {
   return `<div class="box"><h4>${c.fup ? 'تذكير المتابعة في التقويم' : 'التقويم'}</h4>
     <p>${calStatus(t) === 'stale' ? `تغيّر موعدها بعد ما أضفتها (كانت: ${esc(longDay(t.calSent.date))}${t.calSent.time ? ' ' + t12(t.calSent.time) : ''}). اضغط «أضف للتقويم» عشان تحدّثها.` : t.cal ? 'أضفتها للتقويم قبل. إذا غيّرت الموعد، أضفها مرة ثانية واحذف القديمة من التقويم.' : (c.fup ? `ينضاف تذكير يوم ${esc(rel(c.date))} تتابع فيه مع ${esc(t.waitingOn)}.` : 'أضفها لتقويم الآيفون عشان ينبهك في وقتها.')}</p>
     <div class="f">${seg('calMode', [['allday', 'كامل اليوم'], ['timed', 'بوقت']], c.time ? 'timed' : 'allday')}</div>
-    ${c.time ? (() => { const tf = `<div class="f"><label for="calT">الوقت</label><input type="time" class="in" id="calT" data-k="${tk}" value="${c.time}"></div>`;
-      return c.fup ? tf : `<div class="two">${tf}<div class="f"><label for="calDur">المدة</label><select class="in" id="calDur" data-k="dur">${durs.map(([v, l]) => `<option value="${v}"${(t.dur || 60) === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div></div>`; })() : ''}
+    ${c.time ? (() => { const tf = `<div class="f"><label for="calT">الوقت</label>${tpField('calT', tk, c.time)}</div>`, tb = tpBox('calT', tk, c.time);
+      return c.fup ? tf + tb : `<div class="two">${tf}<div class="f"><label for="calDur">المدة</label><select class="in" id="calDur" data-k="dur">${durs.map(([v, l]) => `<option value="${v}"${(t.dur || 60) === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div></div>${tb}`; })() : ''}
     <div class="f"><label for="calAl">التنبيه</label><select class="in" id="calAl">${opts.map(([v, l]) => `<option value="${v}"${v === def ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
     <button type="button" class="btn pri full" data-act="cal">أضف للتقويم</button>
     <button type="button" class="link" data-act="calShare">ما طلعت لك نافذة التقويم؟ جرّب من هنا</button></div>`;
@@ -570,7 +596,6 @@ $('#edBody').addEventListener('change', e => {
   if (k === 'dur') { upd(t, { dur: +v || 60 }); render(); return; }
   if (k === 'notes') { upd(t, { notes: v }); return; }
   if (k === 'waitingOn') { upd(t, v ? { waitingOn: v, followUp: t.followUp || P.addWork(T(), 2) } : { waitingOn: null, followUp: null, followUpTime: null }); render(); return; }
-  if (k === 'time' || k === 'followUpTime') { upd(t, { [k]: v || null, cal: false }); render(); }
 });
 
 dpWire('#edBody', (k, v) => { const t = get(edId); if (!t) return; upd(t, Object.assign({ [k]: v, cal: false }, k === 'followUp' && !v ? { followUpTime: null } : {})); render(); }, renderEd);
@@ -746,12 +771,13 @@ function vPlan() {
   let h = `<div class="f" style="margin-top:6px">${seg('planD', [[Td, 'اليوم'], [P.addDays(Td, 1), 'بكرة']], D)}</div>`;
   if (!prayersOf(D)) return h + `<div class="banner"><span>اختر مدينتك من الإعدادات عشان تنحسب أوقات الصلاة</span><button type="button" data-act="goSet">الإعدادات</button></div>`;
   const R = computePlan();
-  const tIn = (id, k, v, lbl) => `<div class="f"><label for="${id}">${lbl}</label><input type="time" class="in" id="${id}" data-g="${k}" value="${v || ''}"></div>`;
+  const tIn = (id, k, v, lbl) => `<div class="f"><label for="${id}">${lbl}</label>${tpField(id, 'g:' + k, v)}</div>`;
+  const vS = g.start || st.dayStart, vE = g.end || st.dayEnd, vWS = g.workStart || st.workStart, vWE = g.workEnd || st.workEnd;
   h += `<details class="box givens"${planOpenG ? ' open' : ''}><summary>معطيات اليوم</summary>
     <div class="f" style="margin-top:10px">${seg('g_dayType', [['work', 'دوام'], ['off', 'إجازة']], R.work ? 'work' : 'off')}</div>
-    <div class="two">${tIn('gS', 'start', g.start || st.dayStart, 'أبدأ')}${tIn('gE', 'end', g.end || st.dayEnd, 'أخلص')}</div>
-    ${R.work ? `<div class="two">${tIn('gWS', 'workStart', g.workStart || st.workStart, 'الدوام من')}${tIn('gWE', 'workEnd', g.workEnd || st.workEnd, 'إلى')}</div>` : ''}
-    <div class="f"><span class="lb">مشغول</span>${g.busy.map((x, i) => `<div class="busy" data-bi="${i}"><input type="time" class="in" aria-label="من" data-b="from" value="${x.from || ''}"><span>–</span><input type="time" class="in" aria-label="إلى" data-b="to" value="${x.to || ''}"><button type="button" class="x" data-act="busyDel" aria-label="حذف الفترة">×</button></div>`).join('')}
+    <div class="two">${tIn('gS', 'start', vS, 'أبدأ')}${tIn('gE', 'end', vE, 'أخلص')}</div>${tpBox('gS', 'g:start', vS)}${tpBox('gE', 'g:end', vE)}
+    ${R.work ? `<div class="two">${tIn('gWS', 'workStart', vWS, 'الدوام من')}${tIn('gWE', 'workEnd', vWE, 'إلى')}</div>${tpBox('gWS', 'g:workStart', vWS)}${tpBox('gWE', 'g:workEnd', vWE)}` : ''}
+    <div class="f"><span class="lb">مشغول</span>${g.busy.map((x, i) => `<div class="busy" data-bi="${i}">${tpField('gB' + i + 'f', `b:${i}:from`, x.from, { none: 'من', lbl: 'من' })}<span>–</span>${tpField('gB' + i + 't', `b:${i}:to`, x.to, { none: 'إلى', lbl: 'إلى' })}<button type="button" class="x" data-act="busyDel" aria-label="حذف الفترة">×</button></div>${tpBox('gB' + i + 'f', `b:${i}:from`, x.from)}${tpBox('gB' + i + 't', `b:${i}:to`, x.to)}`).join('')}
       <button type="button" class="chip" data-act="busyAdd" style="justify-self:start">أضف فترة</button></div>
     <div class="f"><span class="lb">طاقتي اليوم</span>${seg('g_energy', [['high', 'عالية'], ['normal', 'عادية'], ['low', 'منخفضة']], g.energy || 'normal')}</div>
     <div class="f" style="margin:0"><label for="gTxt">اكتب بكلامك</label><div class="addStep" style="margin:0"><input class="in" id="gTxt" value="${esc(planText)}" placeholder="مثلاً: مشغول من 9 إلى 10 الصبح وتعبان" enterkeyhint="done"><button type="button" class="btn" data-act="planApply">طبّق</button></div>
@@ -850,7 +876,7 @@ function planAct(act, b, t) {
   if (act === 'goSet') { renderSet(); show('#setSheet'); return; }
   if (act === 'planApply') { const i = $('#gTxt'); if (i) planText = i.value; return planApply(); }
   if (act === 'busyAdd') { p.givens.busy.push({ from: null, to: null }); savePlan(); return render(); }
-  if (act === 'busyDel') { p.givens.busy.splice(+b.closest('[data-bi]').dataset.bi, 1); savePlan(); return render(); }
+  if (act === 'busyDel') { dpId = null; p.givens.busy.splice(+b.closest('[data-bi]').dataset.bi, 1); savePlan(); return render(); }
   if (act === 'planApprove') return planApprove();
   if (act === 'planShare') return planICS && shareICS(planICS.ics, 'mahami-plan-' + planICS.D);
   if (!t) return;
@@ -872,12 +898,11 @@ $('#view').addEventListener('click', e => {
 });
 $('#view').addEventListener('change', e => {
   if (tab !== 'plan') return;
-  const el = e.target, p = plan(), g = p.givens;
+  const el = e.target;
   if (el.id === 'planCal') return setSetting('planToCal', el.checked);
-  if (el.dataset.g) { if (el.value) g[el.dataset.g] = el.value; savePlan(); return render(); }
-  if (el.dataset.b) { g.busy[+el.closest('[data-bi]').dataset.bi][el.dataset.b] = el.value || null; savePlan(); return render(); }
   if (el.hasAttribute('data-pdur')) { const t = get(el.closest('li[data-id]').dataset.id); if (t) { upd(t, { est: +el.value }); render(); } }
 });
+dpWire('#view', (k, v) => { const [w, a, b] = k.split(':'), g = plan().givens; if (w === 'g') g[a] = v; else if (g.busy[+a]) g.busy[+a][b] = v; savePlan(); render(); }, render);
 $('#view').addEventListener('input', e => { if (e.target.id === 'gTxt') planText = e.target.value; });
 $('#view').addEventListener('keydown', e => { if (e.target.id === 'gTxt' && e.key === 'Enter' && !e.isComposing) { e.preventDefault(); planText = e.target.value; planApply(); } });
 $('#view').addEventListener('toggle', e => { if (e.target.classList && e.target.classList.contains('givens')) planOpenG = e.target.open; }, true);
